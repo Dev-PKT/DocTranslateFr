@@ -1,0 +1,11 @@
+tests/
+.venv/
+__pycache__/
+*.py[cod]
+data/projects/
+data/ai_config.json
+data/models/
+data/runtime/
+tests/samples/
+*.log
+.env

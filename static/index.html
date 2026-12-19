@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DocTranslateFR — Studio de traduction PDF &amp; Word</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <!-- TOP TOOLBAR -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <button id="btnHome" class="brand" title="Projets récents">
+        <span class="brand-icon">FR</span>
+        <span class="brand-name">DocTranslate<strong>FR</strong></span>
+      </button>
+      <a href="/" class="btn btn-ghost btn-sm" title="Page de présentation" style="text-decoration:none">Accueil</a>
+      <div class="divider-v"></div>
+      <label class="btn btn-ghost btn-sm" for="fileInput" title="Importer un fichier PDF ou Word (.docx)">
+        <svg viewBox="0 0 24 24" class="ico"><path d="M12 16V4m0 0L8 8m4-4l4 4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>Importer</span>
+      </label>
+      <input id="fileInput" type="file" accept=".pdf,.PDF,.docx,.DOCX,application/pdf,application/x-pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden />
+      <span id="docTitle" class="doc-title" title="Aucun document ouvert"></span>
+    </div>
+
+    <div class="topbar-center" id="editorControls" hidden>
+      <div class="segmented" role="tablist" aria-label="Mode d'affichage">
+        <button class="seg-btn active" data-mode="edit" title="Édition interactive">Édition</button>
+        <button class="seg-btn" data-mode="original" title="Voir l'original">Original</button>
+        <button class="seg-btn" data-mode="split" title="Comparer côte à côte">Côte à côte</button>
+      </div>
+
+      <div class="divider-v"></div>
+
+      <button id="btnUndo" class="icon-btn" title="Annuler (Ctrl+Z)" disabled>
+        <svg viewBox="0 0 24 24" class="ico"><path d="M9 14L4 9l5-5M4 9h10a6 6 0 110 12h-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <button id="btnRedo" class="icon-btn" title="Rétablir (Ctrl+Y)" disabled>
+        <svg viewBox="0 0 24 24" class="ico"><path d="M15 14l5-5-5-5M20 9H10a6 6 0 100 12h3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+
+      <div class="divider-v"></div>
+
+      <div class="zoom-group">
+        <button id="btnZoomOut" class="icon-btn" title="Zoom arrière">−</button>
+        <button id="btnZoomFit" class="zoom-label" title="Ajuster à la fenêtre">100%</button>
+        <button id="btnZoomIn" class="icon-btn" title="Zoom avant">+</button>
+      </div>
+
+      <button id="btnAutoFitAll" class="btn btn-ghost btn-sm" title="Réduire automatiquement la police des zones qui débordent">
+        <svg viewBox="0 0 24 24" class="ico"><path d="M4 7V4h16v3M9 20h6M12 4v16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>Auto-fit</span>
+      </button>
+    </div>
+
+    <div class="topbar-right">
+      <button id="btnEngineStatus" class="engine-pill offline" title="Configurer le moteur de traduction local">
+        <span class="dot"></span>
+        <span id="engineStatusText">Moteur local…</span>
+      </button>
+
+      <div class="split-cta" id="translateGroup" hidden>
+        <button id="btnTranslateAll" class="btn btn-primary btn-sm">
+          <svg viewBox="0 0 24 24" class="ico"><path d="M5 8l6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Traduire en FR</span>
+        </button>
+        <button id="btnTranslateMenu" class="btn btn-primary btn-sm btn-caret" title="Options de traduction">▾</button>
+        <div class="dropdown" id="translateDropdown" hidden>
+          <button id="actTranslatePage">Traduire la page actuelle</button>
+          <button id="actTranslateRemaining">Traduire uniquement les zones non traduites</button>
+          <hr />
+          <button id="actOpenSettings">Paramètres du moteur local…</button>
+        </div>
+      </div>
+
+      <div class="dropdown-wrap" id="exportGroup" hidden>
+        <button id="btnExport" class="btn btn-secondary btn-sm">
+          <svg viewBox="0 0 24 24" class="ico"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Exporter</span>
+          <span class="caret">▾</span>
+        </button>
+        <div class="dropdown right" id="exportDropdown" hidden>
+          <button id="actExportPdf">Exporter en PDF (.pdf)</button>
+          <button id="actExportDocx" hidden>Exporter en Word (.docx)</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- WELCOME / HOME VIEW -->
+  <main id="welcomeView" class="welcome-view">
+    <div class="welcome-card">
+      <div class="welcome-badge">100 % local &amp; hors-ligne · Mise en page préservée</div>
+      <h1>Traduisez vos PDF et Word vers le français <span>sans rien casser</span>.</h1>
+      <p class="welcome-sub">
+        Conservez exactement vos images, couleurs, polices, gras et italiques. Déplacez, redimensionnez et réécrivez chaque zone de texte en direct avant d'exporter.
+      </p>
+
+      <div id="dropZone" class="drop-zone">
+        <div class="drop-icon">
+          <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M14 2v6h6M12 18v-6m0 0l-3 3m3-3l3 3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </div>
+        <div class="drop-title">Glissez-déposez un fichier <strong>.pdf</strong> ou <strong>.docx</strong> ici</div>
+        <div class="drop-hint">ou cliquez pour sélectionner un document sur votre ordinateur</div>
+      </div>
+
+      <div id="engineBanner" class="engine-banner" hidden>
+        <div>
+          <strong id="engineBannerTitle">Aucun moteur de traduction local actif</strong>
+          <p id="engineBannerDesc">Lancez le serveur local dans <strong>LM Studio</strong> ou <strong>Ollama</strong> pour traduire hors-ligne.</p>
+        </div>
+        <button id="btnBannerSettings" class="btn btn-secondary btn-sm">Configurer</button>
+      </div>
+
+      <section class="recent-section" id="recentSection" hidden>
+        <h3>Projets récents</h3>
+        <div id="recentList" class="recent-list"></div>
+      </section>
+    </div>
+  </main>
+
+  <!-- STUDIO EDITOR VIEW -->
+  <div id="editorView" class="studio" hidden>
+    <!-- LEFT SIDEBAR: PAGES & LIST -->
+    <aside class="sidebar-left">
+      <div class="sidebar-tabs">
+        <button class="tab-btn active" data-tab="pages">Pages</button>
+        <button class="tab-btn" data-tab="boxes">Zones</button>
+      </div>
+      <div id="pagesPanel" class="sidebar-body">
+        <div id="pageThumbs" class="page-thumbs"></div>
+      </div>
+      <div id="boxesPanel" class="sidebar-body" hidden>
+        <input id="boxSearch" type="search" class="search-input" placeholder="Rechercher un texte…" />
+        <div id="boxList" class="box-list"></div>
+      </div>
+      <div class="sidebar-footer">
+        <span id="progressSummary">0 / 0 traduites</span>
+      </div>
+    </aside>
+
+    <!-- CENTER CANVAS -->
+    <section class="canvas-viewport" id="canvasViewport">
+      <div id="scannedBanner" class="scanned-banner" hidden>
+        Ce PDF semble contenir principalement des images (scan). L'OCR automatique sera ajouté en v2.
+      </div>
+      <div id="stageWrapper" class="stage-wrapper">
+        <!-- Original page (shown only in split mode) -->
+        <div id="origPagePane" class="page-sheet orig-pane" hidden>
+          <div class="pane-badge">Original</div>
+          <img id="origPaneImg" alt="Page originale" draggable="false" />
+          <div id="origDocxPlaceholder" class="docx-orig-note" hidden>
+            Aperçu de référence disponible sur les fichiers PDF. Pour les fichiers Word, utilisez l'inspecteur à droite pour voir le texte d'origine de chaque zone.
+          </div>
+        </div>
+
+        <!-- Active editable page -->
+        <div id="pageSheet" class="page-sheet">
+          <div class="pane-badge" id="editPaneBadge" hidden>Français (éditable)</div>
+          <img id="pageBgImg" class="page-bg" alt="Arrière-plan de la page" draggable="false" />
+          <img id="pageOrigImg" class="page-bg orig-overlay" alt="Page originale" draggable="false" hidden />
+          <div id="imageLayer" class="image-layer"></div>
+          <div id="snapV" class="snap-guide v" hidden></div>
+          <div id="snapH" class="snap-guide h" hidden></div>
+          <div id="marqueeRect" class="marquee-rect" hidden></div>
+          <div id="boxLayer" class="box-layer"></div>
+        </div>
+      </div>
+      <!-- FLOATING MULTI-SELECT ACTION BAR -->
+      <div id="bulkBar" class="bulk-bar" hidden>
+        <span id="bulkBarCount">0 zones</span>
+        <span class="mini-sep"></span>
+        <button id="barKeepOriginal" class="btn btn-primary btn-xs">Garder l'original</button>
+        <button id="barUnlockOriginal" class="btn btn-secondary btn-xs">Réactiver</button>
+        <button id="barRetranslate" class="btn btn-secondary btn-xs">Retraduire</button>
+        <button id="barClear" class="btn btn-ghost btn-xs" title="Désélectionner">✕</button>
+      </div>
+    </section>
+
+    <!-- RIGHT INSPECTOR -->
+    <aside class="sidebar-right">
+      <div id="inspectorEmpty" class="inspector-empty">
+        <p>Cliquez sur une zone de texte pour modifier sa position, sa taille, sa police, ses couleurs ou réécrire son contenu.</p>
+        <div class="shortcuts-card">
+          <h4>Raccourcis utiles</h4>
+          <div><kbd>Double-clic</kbd> Éditer le texte</div>
+          <div><kbd>Glisser zone</kbd> Déplacer</div>
+          <div><kbd>Glisser fond</kbd> Sélection multiple</div>
+          <div><kbd>Ctrl / Shift + clic</kbd> Ajouter à la sélection</div>
+          <div><kbd>Ctrl + A</kbd> Tout sélectionner</div>
+          <div><kbd>Flèches</kbd> Ajuster (1 pt / 10 pt avec Shift)</div>
+          <div><kbd>Ctrl + Z / Y</kbd> Annuler / Rétablir</div>
+        </div>
+      </div>
+
+      <!-- MULTI-SELECTION INSPECTOR -->
+      <div id="multiInspectorForm" class="inspector-form" hidden>
+        <div class="insp-section">
+          <div class="insp-header">
+            <span id="multiCountLabel">0 zones sélectionnées</span>
+            <span class="status-badge kept">Multiple</span>
+          </div>
+          <p class="modal-note" style="margin-bottom:10px">
+            Glissez n'importe quel bloc sélectionné (ou utilisez les flèches du clavier) pour déplacer tout le groupe ensemble, ou appliquez une action ci-dessous :
+          </p>
+          <div class="multi-actions">
+            <button id="btnBulkKeepOriginal" class="btn btn-primary btn-block btn-sm">Garder l'original (intact)</button>
+            <button id="btnBulkUnlockOriginal" class="btn btn-secondary btn-block btn-sm">Réactiver l'édition</button>
+            <button id="btnBulkRetranslate" class="btn btn-secondary btn-block btn-sm">Retraduire la sélection</button>
+            <button id="btnBulkAutoFit" class="btn btn-secondary btn-block btn-sm">Auto-fit de la sélection</button>
+            <button id="btnBulkClearSelection" class="btn btn-ghost btn-block btn-sm">Tout désélectionner</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="inspectorForm" class="inspector-form" hidden>
+        <div class="insp-section">
+          <div class="insp-header">
+            <span>Zone sélectionnée</span>
+            <span id="inspStatus" class="status-badge">Original</span>
+          </div>
+          <div class="insp-actions-row">
+            <button id="btnKeepOriginal" class="btn btn-secondary btn-xs" title="Conserver le bloc exactement tel qu'il apparaît dans le fichier d'origine (idéal pour un logo écrit)">Garder l'original</button>
+            <button id="btnRetranslateBox" class="btn btn-primary btn-xs">Retraduire</button>
+            <button id="btnAutoFitBox" class="btn btn-secondary btn-xs" title="Adapter la police à la zone">Auto-fit</button>
+            <button id="btnToggleVisible" class="btn btn-ghost btn-xs" title="Masquer ou afficher">Masquer</button>
+            <button id="btnResetBox" class="btn btn-ghost btn-xs" title="Restaurer l'original">Réinit.</button>
+          </div>
+          <div id="keepOriginalBanner" class="keep-orig-banner" hidden>
+            <strong>Forme originale conservée.</strong> Ce bloc (logo, titre stylisé…) restera 100 % identique au fichier importé et ne sera pas modifié par la traduction.
+          </div>
+          <div id="overflowAlert" class="overflow-alert" hidden>
+            Le texte dépasse légèrement de la zone. Agrandissez le cadre ou cliquez sur <strong>Auto-fit</strong>.
+          </div>
+        </div>
+
+        <div class="insp-section">
+          <label class="insp-label">Texte d'origine</label>
+          <div id="inspOriginal" class="orig-box"></div>
+        </div>
+
+        <div class="insp-section">
+          <label class="insp-label">Typographie</label>
+          <select id="inspFont" class="ctrl-input"></select>
+
+          <div class="row-gap">
+            <div class="field grow">
+              <span class="mini-label">Taille (pt)</span>
+              <div class="stepper">
+                <button id="btnSizeDown" type="button">−</button>
+                <input id="inspSize" type="number" step="0.5" min="4" max="144" />
+                <button id="btnSizeUp" type="button">+</button>
+              </div>
+            </div>
+            <div class="field">
+              <span class="mini-label">Interligne</span>
+              <input id="inspLineHeight" type="number" step="0.05" min="0.8" max="3" class="ctrl-input narrow" />
+            </div>
+          </div>
+
+          <div class="style-bar">
+            <button id="btnBold" class="fmt-btn" title="Gras (s'applique à la sélection ou au bloc)"><strong>G</strong></button>
+            <button id="btnItalic" class="fmt-btn" title="Italique"><em>I</em></button>
+            <button id="btnUnderline" class="fmt-btn" title="Souligné"><u>S</u></button>
+            <span class="mini-sep"></span>
+            <button class="fmt-btn align-btn" data-align="left" title="Aligner à gauche">≡</button>
+            <button class="fmt-btn align-btn" data-align="center" title="Centrer">≣</button>
+            <button class="fmt-btn align-btn" data-align="right" title="Aligner à droite">⫯</button>
+            <button class="fmt-btn align-btn" data-align="justify" title="Justifier">☰</button>
+          </div>
+        </div>
+
+        <div class="insp-section">
+          <label class="insp-label">Couleurs</label>
+          <div class="row-gap">
+            <label class="color-field">
+              <span>Texte</span>
+              <input id="inspColor" type="color" value="#000000" />
+            </label>
+            <label class="color-field">
+              <span>Fond</span>
+              <input id="inspBgColor" type="color" value="#ffffff" />
+            </label>
+            <button id="btnClearBg" class="btn btn-ghost btn-xs" title="Fond transparent">Transparent</button>
+          </div>
+        </div>
+
+        <div class="insp-section">
+          <label class="insp-label">Position &amp; Taille (pt)</label>
+          <div class="geom-grid">
+            <label><span>X</span><input id="inspX" type="number" step="0.5" /></label>
+            <label><span>Y</span><input id="inspY" type="number" step="0.5" /></label>
+            <label><span>L</span><input id="inspW" type="number" step="1" min="10" /></label>
+            <label><span>H</span><input id="inspH" type="number" step="1" min="8" /></label>
+          </div>
+        </div>
+
+        <div class="insp-section" id="inspHelpEdit">
+          <button id="btnStartInlineEdit" class="btn btn-secondary btn-block btn-sm">Réécrire le texte dans la zone</button>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- ENGINE SETTINGS MODAL -->
+  <div id="settingsModal" class="modal-backdrop" hidden>
+    <div class="modal">
+      <div class="modal-header">
+        <h2>Moteur de traduction 100 % local</h2>
+        <button class="icon-btn" id="closeSettings">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-note">
+          Aucune donnée ne quitte votre ordinateur. Le <strong>traducteur natif intégré</strong> fonctionne directement sans logiciel tiers ; vous pouvez aussi utiliser LM Studio ou Ollama si vous préférez un LLM local.
+        </p>
+
+        <div class="field-group">
+          <label for="setProvider">Moteur de traduction</label>
+          <select id="setProvider" class="ctrl-input">
+            <option value="cloud">☁️ IA Cloud — clés API avec bascule auto (meilleure qualité)</option>
+            <option value="native">Traducteur natif intégré (100 % hors-ligne)</option>
+            <option value="lmstudio">LM Studio (serveur LLM local)</option>
+            <option value="ollama">Ollama (serveur local)</option>
+            <option value="custom">Serveur local compatible OpenAI (llama.cpp, Jan…)</option>
+          </select>
+        </div>
+
+        <!-- CLOUD AI MULTI-KEY FAILOVER PANEL -->
+        <div id="cloudAiGroup" class="field-group" hidden>
+          <div class="packs-header">
+            <label>Chaîne de clés IA (bascule auto sur limite/quota)</label>
+          </div>
+          <div id="aiChainList" class="ai-chain-list"></div>
+
+          <div class="ai-add-box">
+            <div class="packs-header" style="margin-bottom:6px">
+              <strong style="font-size:12px">+ Ajouter une clé API IA</strong>
+              <a id="aiKeyPortalLink" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" class="ai-link">Obtenir une clé →</a>
+            </div>
+            <div class="row-gap" style="margin-top:0">
+              <select id="aiPresetSelect" class="ctrl-input grow"></select>
+              <input id="aiNewName" type="text" class="ctrl-input grow" placeholder="Nom affiché" />
+            </div>
+            <div id="aiPresetNote" class="probe-msg" style="margin-top:4px"></div>
+            <div class="row-gap">
+              <input id="aiNewKey" type="password" class="ctrl-input grow" placeholder="Collez votre clé API ici…" autocomplete="off" />
+              <button type="button" id="btnToggleKeyVis" class="btn btn-ghost btn-sm" title="Afficher/masquer">👁</button>
+            </div>
+            <div class="row-gap">
+              <input id="aiNewModel" type="text" class="ctrl-input grow" placeholder="Modèle (ex. gemini-3.5-flash-lite)" />
+              <input id="aiNewUrl" type="text" class="ctrl-input grow" placeholder="URL API (auto)" />
+            </div>
+            <div class="row-gap" style="justify-content:flex-end">
+              <button type="button" id="btnAddAiKey" class="btn btn-primary btn-xs">Ajouter à la chaîne</button>
+            </div>
+          </div>
+
+          <label class="checkbox-row" style="margin-top:6px">
+            <input id="aiFallbackNative" type="checkbox" checked />
+            <span>Si toutes les limites IA sont atteintes, finir automatiquement avec le moteur local hors-ligne (OPUS-MT / NLLB)</span>
+          </label>
+        </div>
+
+        <div id="nativeTierGroup" class="field-group">
+          <label>Niveau de traduction native</label>
+          <div class="tier-grid" id="tierCards">
+            <button type="button" class="tier-card" data-tier="fast">
+              <div class="tier-top"><strong>⚡ Rapide</strong><span class="tier-badge" id="tierBadgeFast">…</span></div>
+              <div class="tier-sub">Argos / CTranslate2 · ~80 Mo/langue</div>
+              <div class="tier-desc">Ultra rapide, idéal pour brouillon ou PC modeste.</div>
+            </button>
+            <button type="button" class="tier-card" data-tier="balanced">
+              <div class="tier-top"><strong>⚖️ Équilibré</strong><span class="tier-badge" id="tierBadgeBalanced">…</span></div>
+              <div class="tier-sub">NLLB-200 · 200 langues · ~620 Mo</div>
+              <div class="tier-desc">1 seul modèle pour presque toutes les langues, plus naturel.</div>
+            </button>
+            <button type="button" class="tier-card" data-tier="quality">
+              <div class="tier-top"><strong>✨ Qualité max</strong><span class="tier-badge" id="tierBadgeQuality">…</span></div>
+              <div class="tier-sub">OPUS-MT Big EN→FR · ~223 Mo</div>
+              <div class="tier-desc">Spécialisé EN→FR, très rapide (30× plus qu'un LLM), relais NLLB pour les autres langues.</div>
+            </button>
+          </div>
+          <div class="tier-actions" id="tierActionRow" hidden>
+            <span id="tierActionMsg" class="probe-msg grow"></span>
+            <button type="button" id="btnInstallTier" class="btn btn-primary btn-xs">Installer ce niveau</button>
+            <button type="button" id="btnDeleteTier" class="btn btn-ghost btn-xs" hidden>Supprimer</button>
+          </div>
+          <div id="tierInstallProgress" class="pack-progress" hidden>
+            <div class="progress-track"><div id="tierProgressBar" class="progress-bar" style="width:0%"></div></div>
+            <div id="tierProgressText" class="probe-msg">Téléchargement…</div>
+          </div>
+        </div>
+
+        <div id="nativePacksGroup" class="field-group">
+          <div class="packs-header">
+            <label>Packs de langues hors-ligne</label>
+            <button id="btnRefreshCatalog" type="button" class="btn btn-ghost btn-xs">Actualiser</button>
+          </div>
+          <input id="packSearch" type="search" class="search-input" placeholder="Filtrer une langue (espagnol, allemand, japonais…)" />
+          <div id="packInstallStatus" class="pack-progress" hidden>
+            <div class="progress-track"><div id="packProgressBar" class="progress-bar" style="width:0%"></div></div>
+            <div id="packProgressText" class="probe-msg">Téléchargement…</div>
+          </div>
+          <div id="nativePacksList" class="packs-list"></div>
+          <div class="probe-msg">
+            Les langues marquées « via Anglais » installent et utilisent automatiquement le relais Anglais → Français.
+          </div>
+        </div>
+
+        <div class="field-group" id="urlGroup">
+          <label for="setBaseUrl">Adresse du serveur local</label>
+          <input id="setBaseUrl" type="text" class="ctrl-input" value="http://127.0.0.1:1234/v1" />
+        </div>
+
+        <div class="field-group" id="modelGroup">
+          <label for="setModel">Modèle (laissez vide pour détection automatique)</label>
+          <div class="row-gap">
+            <input id="setModel" type="text" class="ctrl-input grow" list="modelSuggestions" placeholder="auto-détection" />
+            <datalist id="modelSuggestions"></datalist>
+            <button id="btnRefreshEngines" type="button" class="btn btn-secondary btn-sm">Tester</button>
+          </div>
+          <div id="engineProbeMsg" class="probe-msg"></div>
+        </div>
+
+        <div class="row-gap">
+          <div class="field-group grow">
+            <label for="setSourceLang">Langue d'origine</label>
+            <select id="setSourceLang" class="ctrl-input">
+              <option value="auto">Détection automatique</option>
+              <option value="en">Anglais</option>
+              <option value="es">Espagnol</option>
+              <option value="de">Allemand</option>
+              <option value="it">Italien</option>
+              <option value="pt">Portugais</option>
+              <option value="nl">Néerlandais</option>
+              <option value="ru">Russe</option>
+              <option value="zh">Chinois</option>
+              <option value="ja">Japonais</option>
+              <option value="ko">Coréen</option>
+              <option value="ar">Arabe</option>
+              <option value="pl">Polonais</option>
+              <option value="tr">Turc</option>
+              <option value="sv">Suédois</option>
+            </select>
+          </div>
+          <div class="field-group grow">
+            <label for="setTone">Style de traduction</label>
+            <select id="setTone" class="ctrl-input">
+              <option value="faithful">Fidèle &amp; naturel</option>
+              <option value="professional">Professionnel / formel</option>
+              <option value="concise">Concis (mise en page serrée)</option>
+            </select>
+          </div>
+        </div>
+
+        <label class="checkbox-row">
+          <input id="setPreserveStyles" type="checkbox" checked />
+          <span>Préserver les styles internes (gras, italique, couleurs dans un même paragraphe)</span>
+        </label>
+        <label class="checkbox-row">
+          <input id="setAutoFit" type="checkbox" checked />
+          <span>Ajuster automatiquement la taille de police si le texte français déborde</span>
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button id="saveSettings" class="btn btn-primary btn-sm">Enregistrer</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TRANSLATION PROGRESS MODAL -->
+  <div id="progressModal" class="modal-backdrop" hidden>
+    <div class="modal small">
+      <div class="modal-header">
+        <h2>Traduction en cours…</h2>
+      </div>
+      <div class="modal-body">
+        <div class="progress-track">
+          <div id="progressBar" class="progress-bar" style="width: 0%"></div>
+        </div>
+        <div id="progressLabel" class="progress-label">Préparation…</div>
+        <div id="progressProvider" class="probe-msg ok" hidden></div>
+        <div id="progressError" class="progress-error" hidden></div>
+      </div>
+      <div class="modal-footer">
+        <button id="btnCancelTranslate" class="btn btn-secondary btn-sm">Arrêter</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST -->
+  <div id="toast" class="toast" hidden></div>
+
+  <!-- LOADING OVERLAY -->
+  <div id="loadingOverlay" class="loading-overlay" hidden>
+    <div class="spinner"></div>
+    <div id="loadingText">Analyse du document…</div>
+  </div>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>
