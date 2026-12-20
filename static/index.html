@@ -92,7 +92,7 @@
   <!-- WELCOME / HOME VIEW -->
   <main id="welcomeView" class="welcome-view">
     <div class="welcome-card">
-      <div class="welcome-badge">100 % local &amp; hors-ligne · Mise en page préservée</div>
+      <div class="welcome-badge">Hors-ligne natif ou IA Cloud · Mise en page préservée</div>
       <h1>Traduisez vos PDF et Word vers le français <span>sans rien casser</span>.</h1>
       <p class="welcome-sub">
         Conservez exactement vos images, couleurs, polices, gras et italiques. Déplacez, redimensionnez et réécrivez chaque zone de texte en direct avant d'exporter.
@@ -108,8 +108,8 @@
 
       <div id="engineBanner" class="engine-banner" hidden>
         <div>
-          <strong id="engineBannerTitle">Aucun moteur de traduction local actif</strong>
-          <p id="engineBannerDesc">Lancez le serveur local dans <strong>LM Studio</strong> ou <strong>Ollama</strong> pour traduire hors-ligne.</p>
+          <strong id="engineBannerTitle">Aucun moteur de traduction configuré</strong>
+          <p id="engineBannerDesc">Installez un <strong>pack hors-ligne intégré</strong> (100 % local), démarrez <strong>LM Studio</strong> / <strong>Ollama</strong> ou ajoutez une clé API Cloud.</p>
         </div>
         <button id="btnBannerSettings" class="btn btn-secondary btn-sm">Configurer</button>
       </div>
@@ -308,12 +308,12 @@
   <div id="settingsModal" class="modal-backdrop" hidden>
     <div class="modal">
       <div class="modal-header">
-        <h2>Moteur de traduction 100 % local</h2>
+        <h2>Moteurs de traduction</h2>
         <button class="icon-btn" id="closeSettings">✕</button>
       </div>
       <div class="modal-body">
         <p class="modal-note">
-          Aucune donnée ne quitte votre ordinateur. Le <strong>traducteur natif intégré</strong> fonctionne directement sans logiciel tiers ; vous pouvez aussi utiliser LM Studio ou Ollama si vous préférez un LLM local.
+          Avec les <strong>moteurs hors-ligne intégrés</strong> (ou LM Studio / Ollama), <strong>aucune donnée ne quitte votre PC</strong>. En mode <strong>IA Cloud</strong>, le texte à traduire est envoyé au fournisseur API de votre choix (clés chiffrées localement via Windows DPAPI).
         </p>
 
         <div class="field-group">

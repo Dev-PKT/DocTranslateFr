@@ -7,9 +7,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 
+from .html_safe import sanitize_font_name, sanitize_hex_color, sanitize_html_fragment
 from .models import TextBox, TextRun, TranslationSettings
 from .cloud_ai import load_ai_config
-from .native_llm import is_llm_ready, llm_size_mb, translate_with_native_llm
 from .native_mt import (
     is_native_engine_available,
     list_installed_models,
@@ -314,20 +314,7 @@ def _clean_llm_output(text: str) -> str:
 
 
 def _sanitize_html_fragment(fragment: str) -> str:
-    """Keep only safe formatting tags (b, i, u, span style, br) in translated HTML."""
-    # Remove script/style blocks just in case
-    fragment = re.sub(r"<(script|style)[^>]*>.*?</\1>", "", fragment, flags=re.IGNORECASE | re.DOTALL)
-    # Strip unexpected tags
-    allowed = re.compile(r"^</?(b|strong|i|em|u|br|span)\b[^>]*>$", flags=re.IGNORECASE)
-    parts = re.split(r"(<[^>]+>)", fragment)
-    out: List[str] = []
-    for p in parts:
-        if p.startswith("<") and p.endswith(">"):
-            if allowed.match(p.strip()):
-                out.append(p)
-        else:
-            out.append(p)
-    return "".join(out)
+    return sanitize_html_fragment(fragment)
 
 
 _SKIP_RE = re.compile(
@@ -335,9 +322,10 @@ _SKIP_RE = re.compile(
     r"[\d\s.,;:+\-*/()%€$£¥@#&=_|\\/<>\[\]{}'\"•·–—]+"  # pure numbers/symbols
     r"|(?:https?://|www\.)\S+"  # full URLs
     r"|[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}"  # emails
-    r"|[a-zA-Z0-9\-]+(?:\.[a-zA-Z0-9\-]+)+/\S*"  # domain/path links like 91vocals.com/collections/...
-    r"|[a-zA-Z0-9\-]+\.(?:com|de|org|net|io|audio|fr|co\.uk|eu|app|ai|dev|xyz|me)\b(?:/\S*)?"  # bare domains
-    r")$"
+    r"|[a-zA-Z0-9\-]+(?:\.[a-zA-Z0-9\-]+)+/\S*"  # domain/path links like example.com/guide
+    r"|[a-zA-Z0-9\-]+\.(?:com|de|org|net|io|fr|co\.uk|eu|app|ai|dev|xyz|me)\b(?:/\S*)?"  # bare domains
+    r")$",
+    re.IGNORECASE,
 )
 
 
@@ -439,11 +427,10 @@ async def translate_text_box(box: TextBox, settings: TranslationSettings, page_c
         base_url = settings.base_url.rstrip("/")
         if not base_url.endswith("/v1") and provider == "lmstudio":
             base_url = base_url + "/v1"
-        url = f"{base_url}/chat/completions"
+        url = base_url if base_url.endswith("/chat/completions") else f"{base_url}/chat/completions"
         model = settings.model.strip()
         if not model:
-            # Try auto-fetching first loaded model
-            async with httpx.AsyncClient(timeout=5.0) as client:
+            async with httpx.AsyncClient(timeout=5.0, trust_env=False) as client:
                 r = await client.get(f"{base_url}/models")
                 r.raise_for_status()
                 models = [m.get("id", "") for m in r.json().get("data", []) if m.get("id")]
@@ -460,7 +447,7 @@ async def translate_text_box(box: TextBox, settings: TranslationSettings, page_c
             "temperature": 0.2,
             "max_tokens": max(256, min(4096, len(source_input) * 3 + 128)),
         }
-        async with httpx.AsyncClient(timeout=120.0) as client:
+        async with httpx.AsyncClient(timeout=120.0, trust_env=False) as client:
             resp = await client.post(url, json=payload)
             resp.raise_for_status()
             data = resp.json()
@@ -468,11 +455,10 @@ async def translate_text_box(box: TextBox, settings: TranslationSettings, page_c
 
     elif provider == "ollama":
         base_url = (settings.base_url or "http://127.0.0.1:11434").rstrip("/")
-        # Strip /v1 if user pasted OpenAI endpoint
         base_url = re.sub(r"/v1$", "", base_url)
         model = settings.model.strip()
         if not model:
-            async with httpx.AsyncClient(timeout=5.0) as client:
+            async with httpx.AsyncClient(timeout=5.0, trust_env=False) as client:
                 r = await client.get(f"{base_url}/api/tags")
                 r.raise_for_status()
                 models = [m.get("name", "") for m in r.json().get("models", []) if m.get("name")]
@@ -488,7 +474,7 @@ async def translate_text_box(box: TextBox, settings: TranslationSettings, page_c
                 {"role": "user", "content": source_input},
             ],
         }
-        async with httpx.AsyncClient(timeout=120.0) as client:
+        async with httpx.AsyncClient(timeout=120.0, trust_env=False) as client:
             resp = await client.post(f"{base_url}/api/chat", json=payload)
             resp.raise_for_status()
             data = resp.json()

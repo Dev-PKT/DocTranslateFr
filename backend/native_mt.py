@@ -62,12 +62,12 @@ _LOADED_PAIRS: Dict[str, Dict[str, Any]] = {}
 
 
 def is_native_engine_available() -> bool:
-    try:
-        import ctranslate2  # noqa: F401
-        import sentencepiece  # noqa: F401
-        return True
-    except Exception:
-        return False
+    import importlib.util
+
+    return (
+        importlib.util.find_spec("ctranslate2") is not None
+        and importlib.util.find_spec("sentencepiece") is not None
+    )
 
 
 def _pair_dir(from_code: str, to_code: str) -> Path:
@@ -159,19 +159,24 @@ def get_translation_route(from_code: str, to_code: str = "fr") -> Optional[List[
 def list_supported_fr_languages() -> List[Dict[str, Any]]:
     """List languages that can currently be translated to French natively (direct or via EN pivot)."""
     installed = list_installed_models()
-    codes = sorted({m["from_code"] for m in installed if m["from_code"] != "fr"})
+    installed_pairs = {(m["from_code"], m["to_code"]) for m in installed}
+    codes = sorted({fc for fc, _ in installed_pairs if fc != "fr"})
     out = []
     for c in codes:
-        route = get_translation_route(c, "fr")
-        if route is not None and len(route) > 0:
-            out.append(
-                {
-                    "code": c,
-                    "name": FR_LANG_LABELS.get(c, c),
-                    "direct": len(route) == 1,
-                    "route": " → ".join([route[0][0]] + [r[1] for r in route]),
-                }
-            )
+        if (c, "fr") in installed_pairs:
+            route = [(c, "fr")]
+        elif (c, "en") in installed_pairs and ("en", "fr") in installed_pairs:
+            route = [(c, "en"), ("en", "fr")]
+        else:
+            continue
+        out.append(
+            {
+                "code": c,
+                "name": FR_LANG_LABELS.get(c, c),
+                "direct": len(route) == 1,
+                "route": " → ".join([route[0][0]] + [r[1] for r in route]),
+            }
+        )
     return out
 
 

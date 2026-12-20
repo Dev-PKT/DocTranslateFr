@@ -1,29 +1,35 @@
 from __future__ import annotations
 
 import asyncio
+import html as html_lib
 import json
+import logging
+import secrets
 import shutil
-import traceback
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
+from urllib.parse import urlparse
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .cloud_ai import (
     AIProviderConfig,
     RateLimitError,
+    clear_provider_runtime_state,
     load_ai_config,
     public_ai_config,
     save_ai_config,
     test_provider,
     translate_batch_with_failover,
+    validate_cloud_base_url,
 )
 from .docx_engine import export_docx, export_docx_to_pdf, parse_docx
 from .font_utils import get_available_system_fonts
+from .html_safe import sanitize_filename, sanitize_font_name, sanitize_html_fragment
 from .models import (
     AddAIProviderRequest,
     BulkKeepOriginalRequest,
@@ -34,11 +40,9 @@ from .models import (
     SaveAIConfigOptionsRequest,
     TextBox,
     TranslateRequest,
-    TranslationSettings,
     UpdateAIProviderRequest,
     UpdateBoxRequest,
 )
-from .native_llm import delete_llm, download_llm_bundle, is_llm_ready, llm_size_mb, stop_llm_server
 from .native_mt import (
     delete_pack,
     download_and_install_pack,
@@ -63,15 +67,59 @@ from .translator import (
 
 from .paths import STATIC_DIR
 
-app = FastAPI(title="DocTranslateFR", version="1.0.0")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+logger = logging.getLogger("doctranslatefr.api")
+MAX_UPLOAD_BYTES = 200 * 1024 * 1024  # 200 MB on desktop
+_RASTER_EXTS = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff"})
+_AUTH_COOKIE = "dtfr_desktop_auth"
+_DESKTOP_AUTH_TOKEN: Optional[str] = None
+
+
+def set_desktop_auth_token(token: Optional[str]) -> None:
+    """Called by desktop_app.py to lock localhost API access exclusively to the WebView2 window."""
+    global _DESKTOP_AUTH_TOKEN
+    _DESKTOP_AUTH_TOKEN = token
+
+
+app = FastAPI(title="DocTranslateFR", version="1.1.0")
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
 
 store = ProjectStore()
+
+
+@app.middleware("http")
+async def desktop_security_middleware(request: Request, call_next):
+    path = request.url.path
+    token = _DESKTOP_AUTH_TOKEN
+    if token:
+        # Initial launch URL from desktop_app.py exchanges ?auth=<token> into HttpOnly SameSite=Strict cookie
+        if path == "/" and request.query_params.get("auth"):
+            cand = request.query_params.get("auth", "")
+            if secrets.compare_digest(cand, token):
+                resp = RedirectResponse(url="/", status_code=303)
+                resp.set_cookie(
+                    key=_AUTH_COOKIE,
+                    value=token,
+                    httponly=True,
+                    samesite="strict",
+                    path="/",
+                )
+                return resp
+            return JSONResponse(status_code=403, content={"detail": "Accès refusé."})
+
+        if path.startswith("/api/") and path != "/api/health":
+            cookie_val = request.cookies.get(_AUTH_COOKIE, "")
+            header_val = request.headers.get("x-dtfr-token", "")
+            ok = (cookie_val and secrets.compare_digest(cookie_val, token)) or (
+                header_val and secrets.compare_digest(header_val, token)
+            )
+            if not ok:
+                return JSONResponse(status_code=403, content={"detail": "Authentification locale requise."})
+
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    return response
 
 
 def _find_box(project: ProjectModel, box_id: str) -> Optional[TextBox]:
@@ -111,11 +159,15 @@ async def get_ai_config():
 async def add_ai_provider(req: AddAIProviderRequest):
     if not req.api_key.strip():
         raise HTTPException(status_code=400, detail="La clé API ne peut pas être vide.")
+    try:
+        clean_url = validate_cloud_base_url(req.base_url, req.preset, req.name or req.preset)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     cfg = load_ai_config()
     item = AIProviderConfig(
         preset=req.preset,
         name=req.name.strip() or req.preset.upper(),
-        base_url=req.base_url.strip(),
+        base_url=clean_url,
         api_key=req.api_key.strip(),
         model=req.model.strip(),
         enabled=req.enabled,
@@ -128,18 +180,31 @@ async def add_ai_provider(req: AddAIProviderRequest):
 
 @app.patch("/api/ai/providers/{provider_id}")
 async def update_ai_provider(provider_id: str, req: UpdateAIProviderRequest):
+    if provider_id.startswith("env_"):
+        raise HTTPException(status_code=400, detail="Cette clé vient d'une variable d'environnement Windows.")
     cfg = load_ai_config()
     target = next((p for p in cfg.providers if p.id == provider_id), None)
     if not target:
         raise HTTPException(status_code=404, detail="Fournisseur IA introuvable.")
     data = req.model_dump(exclude_unset=True)
+    # Prevent key exfiltration: if base_url host changes without a brand-new api_key, clear stored key
+    if "base_url" in data and data["base_url"] is not None:
+        new_url = str(data["base_url"]).strip()
+        try:
+            new_url = validate_cloud_base_url(new_url, target.preset, target.name)
+        except RuntimeError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        old_host = (urlparse(target.base_url).hostname or "").lower()
+        new_host = (urlparse(new_url).hostname or "").lower()
+        if new_host != old_host and not (data.get("api_key") or "").strip():
+            target.api_key = ""
+        data["base_url"] = new_url
     for k, v in data.items():
         if v is not None:
             if k == "api_key" and not str(v).strip():
                 continue
             setattr(target, k, v.strip() if isinstance(v, str) else v)
-    target.cooldown_until = 0.0
-    target.last_error = None
+    clear_provider_runtime_state(target.id)
     saved = save_ai_config(cfg)
     return public_ai_config(saved)
 
@@ -153,6 +218,7 @@ async def delete_ai_provider(provider_id: str):
     cfg.providers = [p for p in cfg.providers if p.id != provider_id]
     if len(cfg.providers) == before:
         raise HTTPException(status_code=404, detail="Fournisseur IA introuvable.")
+    clear_provider_runtime_state(provider_id)
     saved = save_ai_config(cfg)
     return public_ai_config(saved)
 
@@ -160,9 +226,10 @@ async def delete_ai_provider(provider_id: str):
 @app.post("/api/ai/providers/reorder")
 async def reorder_ai_providers(req: ReorderAIProvidersRequest):
     cfg = load_ai_config()
-    by_id = {p.id: p for p in cfg.providers}
+    persisted = [p for p in cfg.providers if not p.id.startswith("env_")]
+    by_id = {p.id: p for p in persisted}
     ordered = [by_id[i] for i in req.ordered_ids if i in by_id]
-    remaining = [p for p in cfg.providers if p.id not in req.ordered_ids]
+    remaining = [p for p in persisted if p.id not in req.ordered_ids]
     cfg.providers = ordered + remaining
     saved = save_ai_config(cfg)
     return public_ai_config(saved)
@@ -183,14 +250,9 @@ async def update_ai_options(req: SaveAIConfigOptionsRequest):
     if req.fallback_to_native is not None:
         cfg.fallback_to_native = req.fallback_to_native
     if req.batch_size is not None:
-        cfg.batch_size = max(5, min(40, req.batch_size))
+        cfg.batch_size = max(5, min(35, req.batch_size))
     saved = save_ai_config(cfg)
     return public_ai_config(saved)
-
-
-@app.on_event("shutdown")
-async def on_shutdown():
-    stop_llm_server()
 
 
 @app.get("/api/native/tiers")
@@ -400,21 +462,27 @@ async def upload_document(file: UploadFile = File(...)):
     tmp_path = pdir / "upload.tmp"
 
     try:
+        size_bytes = 0
+        head = b""
         with tmp_path.open("wb") as out:
-            shutil.copyfileobj(file.file, out)
-
-        size_bytes = tmp_path.stat().st_size
-        print(f"[UPLOAD] filename={filename!r} content_type={content_type!r} size={size_bytes}")
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                if len(head) < 1024:
+                    head += chunk[: 1024 - len(head)]
+                size_bytes += len(chunk)
+                if size_bytes > MAX_UPLOAD_BYTES:
+                    raise HTTPException(status_code=413, detail="Fichier trop volumineux (limite : 200 Mo).")
+                out.write(chunk)
 
         if size_bytes == 0:
             raise HTTPException(status_code=400, detail="Le fichier importé est vide.")
 
-        file_type = _detect_document_type(tmp_path, filename, content_type)
+        file_type = await asyncio.to_thread(_detect_document_type, tmp_path, filename, content_type)
         if file_type not in ("pdf", "docx"):
-            # Give a helpful error if someone imported a legacy .doc or webpage saved from Firefox
-            with tmp_path.open("rb") as f:
-                peek = f.read(256).lower()
-            if b"<!doctype html" in peek or b"<html" in peek:
+            peek = head.lstrip().lower()
+            if peek.startswith(b"<!doctype html") or peek.startswith(b"<html"):
                 raise HTTPException(
                     status_code=400,
                     detail="Ce fichier est une page web HTML et non un vrai PDF. Dans Firefox, utilisez « Enregistrer sous… » ou « Imprimer → Enregistrer au format PDF ».",
@@ -430,43 +498,44 @@ async def upload_document(file: UploadFile = File(...)):
             )
 
         ext = ".pdf" if file_type == "pdf" else ".docx"
+        safe_name = sanitize_filename(filename, default_stem="document", fallback_ext=ext)
+        if not safe_name.lower().endswith(ext):
+            safe_name = Path(safe_name).stem[:100] + ext
         orig_path = pdir / f"original{ext}"
         tmp_path.replace(orig_path)
 
-        # Ensure display filename has a proper extension
-        if not filename.lower().endswith(ext):
-            filename = filename + ext
-
         if file_type == "pdf":
-            pages = parse_pdf(orig_path, project_id, assets_dir)
+            pages = await asyncio.to_thread(parse_pdf, orig_path, project_id, assets_dir, 300)
         else:
-            pages = parse_docx(orig_path, project_id, assets_dir)
+            pages = await asyncio.to_thread(parse_docx, orig_path, project_id, assets_dir)
 
         now = datetime.now(timezone.utc).isoformat()
         project = ProjectModel(
             id=project_id,
-            filename=filename,
+            filename=safe_name,
             file_type=file_type,  # type: ignore[arg-type]
             created_at=now,
             updated_at=now,
             pages=pages,
             available_fonts=get_available_system_fonts(),
         )
-        store.save(project)
-        print(f"[UPLOAD OK] id={project_id} type={file_type} pages={len(pages)} boxes={sum(len(p.boxes) for p in pages)}")
+        await asyncio.to_thread(store.save, project)
         return project
     except HTTPException:
-        store.delete(project_id)
+        await asyncio.to_thread(store.delete, project_id)
         raise
-    except Exception as exc:
-        store.delete(project_id)
-        traceback.print_exc()
-        raise HTTPException(status_code=500, detail=f"Erreur lors de l'analyse du fichier : {exc}")
+    except ValueError as exc:
+        await asyncio.to_thread(store.delete, project_id)
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception:
+        await asyncio.to_thread(store.delete, project_id)
+        logger.exception("Erreur lors de l'analyse du fichier uploadé")
+        raise HTTPException(status_code=500, detail="Erreur lors de l'analyse du fichier. Vérifiez qu'il n'est pas corrompu.")
 
 
 @app.get("/api/projects/{project_id}", response_model=ProjectModel)
 async def get_project(project_id: str):
-    proj = store.load(project_id)
+    proj = await asyncio.to_thread(store.load, project_id)
     if not proj:
         raise HTTPException(status_code=404, detail="Projet introuvable.")
     if not proj.available_fonts:
@@ -476,7 +545,7 @@ async def get_project(project_id: str):
 
 @app.delete("/api/projects/{project_id}")
 async def delete_project(project_id: str):
-    ok = store.delete(project_id)
+    ok = await asyncio.to_thread(store.delete, project_id)
     if not ok:
         raise HTTPException(status_code=404, detail="Projet introuvable.")
     return {"deleted": True}
@@ -484,19 +553,29 @@ async def delete_project(project_id: str):
 
 @app.get("/api/projects/{project_id}/assets/{asset_name}")
 async def get_asset(project_id: str, asset_name: str):
-    pdir = store.project_dir(project_id)
-    safe_name = Path(asset_name).name
-    target = pdir / "assets" / safe_name
-    if not target.exists():
+    try:
+        pdir = store.project_dir(project_id)
+    except ValueError:
         raise HTTPException(status_code=404, detail="Ressource introuvable.")
-    return FileResponse(str(target))
+    safe_name = Path(asset_name).name
+    target = (pdir / "assets" / safe_name).resolve()
+    assets_root = (pdir / "assets").resolve()
+    if target.parent != assets_root or not target.exists() or not target.is_file():
+        raise HTTPException(status_code=404, detail="Ressource introuvable.")
+    if target.suffix.lower() in _RASTER_EXTS:
+        return FileResponse(str(target))
+    return FileResponse(
+        str(target),
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
+    )
 
 
 # ---- Box Editing ----
 
 @app.patch("/api/projects/{project_id}/boxes/{box_id}", response_model=TextBox)
 async def update_box(project_id: str, box_id: str, payload: UpdateBoxRequest):
-    proj = store.load(project_id)
+    proj = await asyncio.to_thread(store.load, project_id)
     if not proj:
         raise HTTPException(status_code=404, detail="Projet introuvable.")
     box = _find_box(proj, box_id)
@@ -507,6 +586,10 @@ async def update_box(project_id: str, box_id: str, payload: UpdateBoxRequest):
     clear_bg = data.pop("clear_bg_color", False)
     if clear_bg:
         box.bg_color = None
+    if "font" in data and data["font"] is not None:
+        data["font"] = sanitize_font_name(data["font"])
+    if "html" in data and data["html"] is not None:
+        data["html"] = sanitize_html_fragment(data["html"])
     for k, v in data.items():
         if v is not None:
             setattr(box, k, v)
@@ -517,7 +600,7 @@ async def update_box(project_id: str, box_id: str, payload: UpdateBoxRequest):
     elif "translated_text" in data and data["translated_text"] is not None and "status" not in data:
         box.status = "edited"
 
-    store.save(proj)
+    await asyncio.to_thread(store.save, proj)
     return box
 
 
@@ -734,9 +817,15 @@ async def translate_project(project_id: str, req: TranslateRequest):
                     if k in translated_by_key:
                         plain, html_frag = translated_by_key[k]
                     elif ai_cfg.fallback_to_native or fallback_active:
-                        local_settings = req.settings.model_copy(update={"provider": "native", "quality_tier": "quality"})
-                        plain, html_frag = await translate_text_box(box, local_settings)
-                        translated_by_key[k] = (plain, html_frag)
+                        fallback_tier = "quality" if is_opus_big_installed() else ("balanced" if is_nllb_installed() else "fast")
+                        local_settings = req.settings.model_copy(update={"provider": "native", "quality_tier": fallback_tier})
+                        try:
+                            plain, html_frag = await translate_text_box(box, local_settings)
+                            translated_by_key[k] = (plain, html_frag)
+                        except Exception as fb_exc:
+                            error_count += 1
+                            yield f"data: {json.dumps({'type': 'error', 'current': done_count, 'total': total, 'box_id': box.id, 'message': str(fb_exc)}, ensure_ascii=False)}\n\n"
+                            continue
                     else:
                         continue
                     box.translated_text = plain
@@ -746,42 +835,39 @@ async def translate_project(project_id: str, req: TranslateRequest):
                     done_count += 1
                     yield f"data: {json.dumps({'type': 'box', 'current': done_count, 'total': total, 'box_id': box.id, 'page': box.page, 'translated_text': plain, 'html': html_frag, 'status': 'translated'}, ensure_ascii=False)}\n\n"
                     if done_count % 15 == 0:
-                        store.save(proj)
+                        await asyncio.to_thread(store.save, proj)
                 await asyncio.sleep(0)
 
-            store.save(proj)
+            await asyncio.to_thread(store.save, proj)
             yield f"data: {json.dumps({'type': 'done', 'translated': done_count, 'errors': error_count})}\n\n"
             return
 
-        # Per-run cache: identical repeated labels ("OK TO RELEASE", "CHECK EACH FILE",
-        # "MAY I RELEASE IT?", "WHAT YOU GET", "licence page", footers...) are translated ONCE
-        # and reused instantaneously for 3x-4x speed AND 100% terminology consistency!
+        # Per-run cache keyed strictly on ORIGINAL source content
         tx_cache: Dict[str, tuple[str, str]] = {}
 
         for idx, box in enumerate(targets, start=1):
             try:
-                cache_key = f"{req.settings.provider}:{getattr(req.settings, 'quality_tier', '')}:{box.html or box.original_text}"
+                cache_key = f"{req.settings.provider}:{getattr(req.settings, 'quality_tier', '')}:{box.original_html or box.original_text}"
                 if cache_key in tx_cache:
                     plain, html_frag = tx_cache[cache_key]
                 else:
                     plain, html_frag = await translate_text_box(box, req.settings, page_context="")
                     tx_cache[cache_key] = (plain, html_frag)
                 box.translated_text = plain
-                box.html = html_frag
+                box.html = sanitize_html_fragment(html_frag)
                 box.keep_original = False
                 box.status = "translated"
                 done_count += 1
-                # Persist every 10 boxes (and once at end) so large 400+ box PDFs stay blazing fast!
                 if done_count % 10 == 0:
-                    store.save(proj)
+                    await asyncio.to_thread(store.save, proj)
                 payload = {
                     "type": "box",
-                    "current": idx,
+                    "current": done_count,
                     "total": total,
                     "box_id": box.id,
                     "page": box.page,
                     "translated_text": plain,
-                    "html": html_frag,
+                    "html": box.html,
                     "status": "translated",
                 }
                 yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
@@ -789,28 +875,31 @@ async def translate_project(project_id: str, req: TranslateRequest):
                 error_count += 1
                 payload = {
                     "type": "error",
-                    "current": idx,
+                    "current": done_count,
                     "total": total,
                     "box_id": box.id,
                     "message": str(exc),
                 }
                 yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
-                # If engine isn't reachable at all, stop fast instead of failing 100 boxes
-                if any(k in str(exc).lower() for k in ("connection", "connect", "refused", "aucun modèle", "n'est pas installé")):
+                if any(k in str(exc).lower() for k in ("connection", "connect", "refused", "aucun modèle", "pas installé", "pas encore installé")):
                     break
             await asyncio.sleep(0)
 
-        store.save(proj)
+        await asyncio.to_thread(store.save, proj)
         yield f"data: {json.dumps({'type': 'done', 'translated': done_count, 'errors': error_count})}\n\n"
 
-    return StreamingResponse(event_stream(), media_type="text/event-stream")
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache"},
+    )
 
 
 # ---- Exports ----
 
 @app.get("/api/projects/{project_id}/export/{fmt}")
 async def export_project(project_id: str, fmt: str):
-    proj = store.load(project_id)
+    proj = await asyncio.to_thread(store.load, project_id)
     if not proj:
         raise HTTPException(status_code=404, detail="Projet introuvable.")
 
@@ -819,7 +908,7 @@ async def export_project(project_id: str, fmt: str):
     exports_dir = pdir / "exports"
     exports_dir.mkdir(parents=True, exist_ok=True)
     orig_path = _orig_file_path(proj)
-    stem = Path(proj.filename).stem
+    stem = Path(sanitize_filename(proj.filename, default_stem="document")).stem[:80]
 
     if not orig_path.exists():
         raise HTTPException(status_code=404, detail="Fichier d'origine introuvable.")
@@ -827,9 +916,9 @@ async def export_project(project_id: str, fmt: str):
     if fmt == "pdf":
         out_path = exports_dir / f"{stem}_FR.pdf"
         if proj.file_type == "pdf":
-            export_pdf(orig_path, proj.pages, out_path)
+            await asyncio.to_thread(export_pdf, orig_path, proj.pages, out_path)
         else:
-            export_docx_to_pdf(orig_path, proj.pages, out_path, pdir / "assets")
+            await asyncio.to_thread(export_docx_to_pdf, orig_path, proj.pages, out_path, pdir / "assets")
         return FileResponse(
             str(out_path),
             media_type="application/pdf",
@@ -843,7 +932,7 @@ async def export_project(project_id: str, fmt: str):
                 detail="L'export DOCX est disponible pour les documents Word importés.",
             )
         out_path = exports_dir / f"{stem}_FR.docx"
-        export_docx(orig_path, proj.pages, out_path)
+        await asyncio.to_thread(export_docx, orig_path, proj.pages, out_path)
         return FileResponse(
             str(out_path),
             media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -865,9 +954,4 @@ async def index():
     if not index_file.exists():
         return {"message": "DocTranslateFR Desktop API is running."}
     return FileResponse(str(index_file))
-
-
-@app.get("/app")
-async def studio_redirect():
-    return FileResponse(str(STATIC_DIR / "index.html"))
 

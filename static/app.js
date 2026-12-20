@@ -136,8 +136,29 @@ function saveBoxDebounced(boxId, delay = 220) {
   clearTimeout(_patchTimers.get(boxId));
   _patchTimers.set(
     boxId,
-    setTimeout(() => saveBoxNow(boxId), delay)
+    setTimeout(() => {
+      _patchTimers.delete(boxId);
+      saveBoxNow(boxId);
+    }, delay)
   );
+}
+
+function clearPendingTimers() {
+  for (const t of _patchTimers.values()) clearTimeout(t);
+  _patchTimers.clear();
+  if (typeof _bulkMoveTimer !== "undefined" && _bulkMoveTimer) {
+    clearTimeout(_bulkMoveTimer);
+    _bulkMoveTimer = null;
+  }
+}
+
+async function flushPendingSaves() {
+  const pendingIds = Array.from(_patchTimers.keys());
+  for (const id of pendingIds) {
+    clearTimeout(_patchTimers.get(id));
+    _patchTimers.delete(id);
+    await saveBoxNow(id);
+  }
 }
 
 async function saveBoxNow(boxId) {
@@ -358,6 +379,58 @@ function escapeAttr(s) {
   return escapeHtml(s);
 }
 
+// Strict client-side HTML allowlist sanitizer (defense-in-depth alongside backend html_safe.py)
+const _SAFE_TAGS = new Set(["B", "STRONG", "I", "EM", "U", "BR", "SPAN"]);
+const _DROP_TAGS = new Set(["SCRIPT", "STYLE", "IFRAME", "OBJECT", "EMBED", "SVG", "MATH", "TEMPLATE"]);
+function sanitizeHtmlFragment(fragment) {
+  if (!fragment) return "";
+  const tpl = document.createElement("template");
+  tpl.innerHTML = String(fragment);
+  const cleanNode = (node) => {
+    if (node.nodeType === Node.TEXT_NODE) return document.createTextNode(node.nodeValue || "");
+    if (node.nodeType !== Node.ELEMENT_NODE) return document.createDocumentFragment();
+    const tag = node.tagName.toUpperCase();
+    if (_DROP_TAGS.has(tag)) return document.createDocumentFragment();
+    if (!_SAFE_TAGS.has(tag)) {
+      const frag = document.createDocumentFragment();
+      for (const ch of node.childNodes) frag.appendChild(cleanNode(ch));
+      return frag;
+    }
+    if (tag === "BR") return document.createElement("br");
+    const el = document.createElement(tag.toLowerCase());
+    if (tag === "SPAN") {
+      const rawStyle = node.getAttribute("style") || "";
+      const safe = [];
+      for (const part of rawStyle.split(";")) {
+        const idx = part.indexOf(":");
+        if (idx < 0) continue;
+        const prop = part.slice(0, idx).trim().toLowerCase();
+        const val = part.slice(idx + 1).trim();
+        if (prop === "color" && (/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(val) || /^rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*[0-9.]+)?\s*\)$/i.test(val))) {
+          safe.push(`color:${val}`);
+        } else if (prop === "font-size" && /^\d{1,3}(?:\.\d{1,2})?pt$/i.test(val)) {
+          safe.push(`font-size:${val}`);
+        } else if (prop === "font-family") {
+          const cleanFont = val.split(",")[0].replace(/[^a-zA-Z0-9 _\-]/g, "").trim().slice(0, 48);
+          if (cleanFont) safe.push(`font-family:'${cleanFont}'`);
+        } else if (prop === "font-weight" && /^(normal|bold|bolder|lighter|[1-9]00)$/i.test(val)) {
+          safe.push(`font-weight:${val.toLowerCase()}`);
+        } else if (prop === "font-style" && /^(normal|italic|oblique)$/i.test(val)) {
+          safe.push(`font-style:${val.toLowerCase()}`);
+        } else if (prop === "text-decoration" && /underline/i.test(val)) {
+          safe.push("text-decoration:underline");
+        }
+      }
+      if (safe.length) el.setAttribute("style", safe.join(";"));
+    }
+    for (const ch of node.childNodes) el.appendChild(cleanNode(ch));
+    return el;
+  };
+  const out = document.createElement("div");
+  for (const ch of tpl.content.childNodes) out.appendChild(cleanNode(ch));
+  return out.innerHTML;
+}
+
 // ---- Upload & Open ----
 async function handleUploadFile(file) {
   if (!file) return;
@@ -435,6 +508,11 @@ function updateBulkBar() {
 }
 
 function setProject(proj) {
+  if (state.translateAbort) {
+    state.translateAbort.abort();
+    state.translateAbort = null;
+  }
+  clearPendingTimers();
   state.project = proj;
   state.currentPage = 0;
   clearSelection();
@@ -457,6 +535,11 @@ function setProject(proj) {
 }
 
 function showHome() {
+  if (state.translateAbort) {
+    state.translateAbort.abort();
+    state.translateAbort = null;
+  }
+  clearPendingTimers();
   state.project = null;
   clearSelection();
   $("bulkBar").hidden = true;
@@ -532,10 +615,10 @@ function renderSidebar() {
     item.className = "thumb-item" + (p.index === state.currentPage ? " active" : "");
     const done = p.boxes.filter((b) => b.status === "translated" || b.status === "edited").length;
     const previewHtml = p.orig_image
-      ? `<img src="${p.orig_image}" alt="Page ${p.index + 1}" />`
-      : `<span>Word · ${p.boxes.length} bloc${p.boxes.length > 1 ? "s" : ""}</span>`;
+      ? `<img src="${escapeAttr(p.orig_image)}" alt="Page ${p.index + 1}" loading="lazy" />`
+      : `<span>Word · ${Number(p.boxes.length)} bloc${p.boxes.length > 1 ? "s" : ""}</span>`;
     item.innerHTML = `
-      <div class="thumb-preview" style="aspect-ratio:${p.width}/${p.height}">${previewHtml}</div>
+      <div class="thumb-preview" style="aspect-ratio:${Number(p.width) || 1}/${Number(p.height) || 1}">${previewHtml}</div>
       <div class="thumb-caption"><span>Page ${p.index + 1}</span><span>${done}/${p.boxes.length}</span></div>
     `;
     item.addEventListener("click", () => {
@@ -721,10 +804,11 @@ function buildBoxElement(box, scale) {
 
   const content = document.createElement("div");
   content.className = "tbox-content";
-  content.innerHTML =
+  content.innerHTML = sanitizeHtmlFragment(
     state.viewMode === "original" || box.keep_original
       ? box.original_html || escapeHtml(box.original_text)
-      : box.html || escapeHtml(box.translated_text || box.original_text);
+      : box.html || escapeHtml(box.translated_text || box.original_text)
+  );
 
   if (box.id === state.editingBoxId) {
     content.contentEditable = "true";
@@ -1519,7 +1603,7 @@ async function runTranslation({ boxIds = null, pageIndex = null, onlyUntranslate
                 el.classList.remove("has-orig-crop");
                 el.style.backgroundImage = "";
                 const content = el.querySelector(".tbox-content");
-                if (content) content.innerHTML = box.html;
+                if (content) content.innerHTML = sanitizeHtmlFragment(box.html);
                 el.classList.add("translated");
                 if (state.settings.auto_fit && checkBoxOverflow(el, box)) {
                   autoFitted.push(box.id);
@@ -1578,15 +1662,18 @@ async function runTranslation({ boxIds = null, pageIndex = null, onlyUntranslate
       toast("Erreur de traduction : " + err.message, "err");
     }
   } finally {
-    state.translateAbort = null;
+    if (state.translateAbort === controller) {
+      state.translateAbort = null;
+    }
   }
 }
 
 // ---- Export ----
-function triggerExport(fmt) {
+async function triggerExport(fmt) {
   if (!state.project) return;
+  await flushPendingSaves();
   toast(`Génération du fichier ${fmt.toUpperCase()}…`, "");
-  window.location.href = `/api/projects/${state.project.id}/export/${fmt}`;
+  window.location.href = `/api/projects/${encodeURIComponent(state.project.id)}/export/${encodeURIComponent(fmt)}`;
 }
 
 // ---- Event Wiring ----
@@ -2382,7 +2469,7 @@ async function installSelectedTier() {
 async function deleteSelectedTier() {
   const tier = state.settings.quality_tier;
   if (tier !== "balanced" && tier !== "quality") return;
-  if (!confirm(`Supprimer le modèle « ${tier === "balanced" ? "Équilibré (NLLB-200)" : "Qualité max (Qwen 2.5 3B)"} » ?`)) return;
+  if (!confirm(`Supprimer le modèle « ${tier === "balanced" ? "Équilibré (NLLB-200)" : "Qualité max (OPUS-MT Big EN→FR)"} » ?`)) return;
   try {
     await apiJson(`/api/native/tiers/${tier}`, { method: "DELETE" });
     toast("Modèle supprimé.", "ok");

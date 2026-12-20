@@ -14,7 +14,25 @@ if /I "%~1"=="offline" set "BUNDLE=1"
 
 if not exist "dist\DocTranslateFR\DocTranslateFR.exe" (
     echo [INFO] Executable introuvable, lancement de build_exe.bat...
-    call build_exe.bat
+    call build_exe.bat /nopause
+    if errorlevel 1 (
+        echo [ERREUR] Impossible de compiler DocTranslateFR.exe.
+        pause
+        exit /b 1
+    )
+)
+
+if "%BUNDLE%"=="1" (
+    if not exist "data\models\en_fr" (
+        echo [ERREUR] Mode offline demande mais data\models\en_fr est introuvable.
+        pause
+        exit /b 1
+    )
+    if not exist "data\models\opus_big_en_fr" (
+        echo [ERREUR] Mode offline demande mais data\models\opus_big_en_fr est introuvable.
+        pause
+        exit /b 1
+    )
 )
 
 set "ISCC="
@@ -50,8 +68,8 @@ if errorlevel 1 (
 
 echo.
 echo  =============================================
-echo   TERMINE ! Installateur pret dans :
-echo   release\DocTranslateFR_Setup_1.0.0.exe
+echo   TERMINE ! Installateur pret dans le dossier :
+echo   release\
 echo  =============================================
 echo.
 pause

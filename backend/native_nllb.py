@@ -223,24 +223,24 @@ def translate_plain_nllb(text: str, source_lang: str = "auto") -> str:
     src = source_lang.lower() if source_lang and source_lang != "auto" else detect_language(text)
     if src == "fr":
         return text
-    src_flores = ISO_TO_FLORES.get(src, "eng_Latn")
+    src_flores = ISO_TO_FLORES.get(src)
+    if not src_flores:
+        raise RuntimeError(f"Langue source non prise en charge par NLLB-200 : '{src}'.")
     return _translate_nllb_segment(text, src_flores, "fra_Latn")
 
 
 def translate_html_nllb(html_fragment: str, plain_fallback: str, source_lang: str = "auto") -> Tuple[str, str]:
-    """Translate using NLLB-200 while preserving inline formatting tags.
-    Smart optimization: if the whole box contains a single dominant inline style or simple runs,
-    translate the full sentence for best grammar & gender agreement; for mixed runs, translate per-segment
-    using consistent language detection on the full sentence.
-    """
+    """Translate using NLLB-200 while preserving inline formatting tags."""
     if not html_fragment or not re.search(r"<(b|i|u|span|strong|em|br)\b", html_fragment, flags=re.IGNORECASE):
         translated = translate_plain_nllb(plain_fallback or html_fragment, source_lang=source_lang)
-        return translated, html_lib.escape(translated, quote=False).replace("\n", "<br>")
+        return translated, html_lib.escape(translated, quote=True).replace("\n", "<br>")
 
     src = source_lang.lower() if source_lang and source_lang != "auto" else detect_language(plain_fallback)
     if src == "fr":
         return plain_fallback, html_fragment
-    src_flores = ISO_TO_FLORES.get(src, "eng_Latn")
+    src_flores = ISO_TO_FLORES.get(src)
+    if not src_flores:
+        raise RuntimeError(f"Langue source non prise en charge par NLLB-200 : '{src}'.")
 
     tokens = re.split(r"(<[^>]+>)", html_fragment)
     out_tokens: List[str] = []

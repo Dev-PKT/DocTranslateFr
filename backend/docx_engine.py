@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import io
 import math
 import shutil
 import subprocess
+import tempfile
+import zipfile
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -11,9 +14,34 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml.ns import qn
 from docx.shared import Pt, RGBColor
 from docx.text.paragraph import Paragraph
+from PIL import Image
 
+from .html_safe import sanitize_font_name, sanitize_hex_color
 from .models import ImageElement, PageModel, TextBox, TextRun
-from .translator import html_to_runs, runs_to_html, strip_html
+from .translator import html_to_runs, runs_to_html
+
+_ALLOWED_RASTER_EXTS = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff"})
+_MAX_ZIP_ENTRIES = 1000
+_MAX_ZIP_UNCOMPRESSED_BYTES = 100 * 1024 * 1024  # 100 MB
+_MAX_ZIP_RATIO = 100
+_MAX_SINGLE_IMAGE_BYTES = 15 * 1024 * 1024  # 15 MB
+
+
+def _validate_docx_zip(docx_path: Path) -> None:
+    """Guard against ZIP bombs before python-docx extracts or parses XML/media."""
+    with zipfile.ZipFile(str(docx_path), "r") as zf:
+        infos = zf.infolist()
+        if len(infos) > _MAX_ZIP_ENTRIES:
+            raise ValueError("Document Word invalide (trop de fichiers internes).")
+        total_uncompressed = 0
+        total_compressed = 0
+        for info in infos:
+            total_uncompressed += max(0, info.file_size)
+            total_compressed += max(0, info.compress_size)
+            if total_uncompressed > _MAX_ZIP_UNCOMPRESSED_BYTES:
+                raise ValueError("Document Word trop volumineux une fois décompressé (limite : 100 Mo).")
+        if total_compressed > 0 and (total_uncompressed / total_compressed) > _MAX_ZIP_RATIO and total_uncompressed > 10 * 1024 * 1024:
+            raise ValueError("Archive Word suspecte (ratio de compression anormal).")
 
 DEFAULT_PAGE_W = 595.28  # A4 pt
 DEFAULT_PAGE_H = 841.89  # A4 pt
@@ -78,7 +106,7 @@ def _resolve_paragraph_defaults(para: Paragraph, doc: Document) -> Tuple[str, fl
         sf = getattr(style, "font", None)
         if sf is not None:
             if not font_set and sf.name:
-                font = sf.name
+                font = sanitize_font_name(sf.name)
                 font_set = True
             if not size_set and sf.size:
                 size = round(float(sf.size.pt), 1)
@@ -154,20 +182,29 @@ def _estimate_box_height(text: str, width_pt: float, font_size: float, line_heig
 
 
 def _extract_embedded_images(doc: Document, project_id: str, assets_dir: Path) -> Dict[str, str]:
-    """Save embedded media from word/media/* into project assets and map rId -> URL."""
+    """Save validated raster images from word/media/* into project assets and map rId -> URL."""
     rid_to_url: Dict[str, str] = {}
     img_idx = 0
     for rel_id, rel in doc.part.rels.items():
-        if "image" in rel.reltype:
-            try:
-                part = rel.target_part
-                ext = Path(str(part.partname)).suffix or ".png"
-                fname = f"docx_img_{img_idx}{ext}"
-                img_idx += 1
-                (assets_dir / fname).write_bytes(part.blob)
-                rid_to_url[rel_id] = f"/api/projects/{project_id}/assets/{fname}"
-            except Exception:
+        if "image" not in rel.reltype:
+            continue
+        try:
+            part = rel.target_part
+            ext = Path(str(part.partname)).suffix.lower()
+            if ext not in _ALLOWED_RASTER_EXTS:
                 continue
+            blob = part.blob
+            if not blob or len(blob) > _MAX_SINGLE_IMAGE_BYTES:
+                continue
+            # Verify actual raster image header via Pillow (blocks SVG/HTML disguised as PNG)
+            with Image.open(io.BytesIO(blob)) as im:
+                im.verify()
+            fname = f"docx_img_{img_idx}{ext}"
+            img_idx += 1
+            (assets_dir / fname).write_bytes(blob)
+            rid_to_url[rel_id] = f"/api/projects/{project_id}/assets/{fname}"
+        except Exception:
+            continue
     return rid_to_url
 
 
@@ -188,9 +225,10 @@ def _get_cell_shading(cell) -> Optional[str]:
     shd = tcPr.find(qn("w:shd"))
     if shd is None:
         return None
-    fill = shd.get(qn("w:fill"))
+    fill = (shd.get(qn("w:fill")) or "").strip()
     if fill and fill.lower() not in ("auto", "ffffff"):
-        return f"#{fill.lower()}"
+        safe = sanitize_hex_color(f"#{fill}", "")
+        return safe or None
     return None
 
 
@@ -212,6 +250,7 @@ def _iter_body_items(doc: Document):
 
 def parse_docx(docx_path: Path, project_id: str, assets_dir: Path) -> List[PageModel]:
     """Parse a DOCX document into visual canvas pages while keeping exact source_ref links for lossless XML export."""
+    _validate_docx_zip(docx_path)
     doc = Document(str(docx_path))
 
     # Page geometry from first section
@@ -544,14 +583,34 @@ def _apply_box_to_paragraph(para: Paragraph, box: TextBox) -> None:
             run.font.color.rgb = rgb
 
 
+def _index_doc_paragraphs(doc: Document) -> Dict[str, Paragraph]:
+    """Pre-index all DOCX paragraphs once for O(N) lossless export."""
+    idx: Dict[str, Paragraph] = {}
+    for p_i, para in enumerate(doc.paragraphs):
+        idx[f"body:p:{p_i}"] = para
+    for t_i, table in enumerate(doc.tables):
+        for r_i, row in enumerate(table.rows):
+            for c_i, cell in enumerate(row.cells):
+                for p_i, para in enumerate(cell.paragraphs):
+                    idx[f"body:t:{t_i}:r:{r_i}:c:{c_i}:p:{p_i}"] = para
+    for s_i, sec in enumerate(doc.sections):
+        for p_i, para in enumerate(sec.header.paragraphs):
+            idx[f"hdr:{s_i}:p:{p_i}"] = para
+        for p_i, para in enumerate(sec.footer.paragraphs):
+            idx[f"ftr:{s_i}:p:{p_i}"] = para
+    return idx
+
+
 def export_docx(orig_docx_path: Path, pages: List[PageModel], output_path: Path) -> Path:
     """Losslessly patch the original DOCX XML with all translated/edited text boxes."""
+    _validate_docx_zip(orig_docx_path)
     doc = Document(str(orig_docx_path))
+    para_index = _index_doc_paragraphs(doc)
     for p_model in pages:
         for box in p_model.boxes:
             if not box.source_ref:
                 continue
-            para = _resolve_paragraph_by_ref(doc, box.source_ref)
+            para = para_index.get(box.source_ref)
             if para is None:
                 continue
             _apply_box_to_paragraph(para, box)
@@ -562,39 +621,42 @@ def export_docx(orig_docx_path: Path, pages: List[PageModel], output_path: Path)
 
 
 def export_docx_to_pdf(orig_docx_path: Path, pages: List[PageModel], output_pdf_path: Path, assets_dir: Path) -> Path:
-    """Convert edited DOCX to PDF using LibreOffice if available, else Microsoft Word COM, else direct PyMuPDF rendering."""
-    patched_docx = output_pdf_path.with_suffix(".tmp.docx")
-    export_docx(orig_docx_path, pages, patched_docx)
+    """Convert edited DOCX to PDF using LibreOffice if available, else direct PyMuPDF rendering."""
+    with tempfile.TemporaryDirectory(prefix="dtfr_docx_") as tmpdir:
+        tmp_dir_path = Path(tmpdir)
+        patched_docx = tmp_dir_path / "document.docx"
+        export_docx(orig_docx_path, pages, patched_docx)
 
-    # 1. Try LibreOffice (headless)
-    soffice = shutil.which("soffice") or shutil.which("libreoffice")
-    if not soffice:
-        lo_win = Path(r"C:\Program Files\LibreOffice\program\soffice.exe")
-        if lo_win.exists():
-            soffice = str(lo_win)
-    if soffice:
-        try:
-            res = subprocess.run(
-                [soffice, "--headless", "--convert-to", "pdf", "--outdir", str(output_pdf_path.parent), str(patched_docx)],
-                capture_output=True,
-                timeout=60,
-            )
-            generated = output_pdf_path.parent / (patched_docx.stem + ".pdf")
-            if res.returncode == 0 and generated.exists():
-                generated.replace(output_pdf_path)
-                patched_docx.unlink(missing_ok=True)
-                return output_pdf_path
-        except Exception:
-            pass
+        # 1. Try LibreOffice (headless) inside an isolated temp dir (avoids concurrent collisions)
+        soffice = shutil.which("soffice") or shutil.which("libreoffice")
+        if not soffice:
+            lo_win = Path(r"C:\Program Files\LibreOffice\program\soffice.exe")
+            if lo_win.exists():
+                soffice = str(lo_win)
+        if soffice:
+            try:
+                res = subprocess.run(
+                    [soffice, "--headless", "--convert-to", "pdf", "--outdir", str(tmp_dir_path), str(patched_docx)],
+                    capture_output=True,
+                    timeout=60,
+                )
+                generated = tmp_dir_path / "document.pdf"
+                if res.returncode == 0 and generated.exists():
+                    output_pdf_path.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(generated), str(output_pdf_path))
+                    return output_pdf_path
+            except Exception:
+                pass
 
     # 2. Fallback: high-fidelity PDF built directly from the visual canvas pages using PyMuPDF
     import pymupdf as fitz
-    from .pdf_engine import _box_to_html_snippet, _build_font_archive_and_css
+    from .pdf_engine import _box_to_html_snippet, _build_font_archive_and_css, _fallback_insert_text
 
     pdf = fitz.open()
     try:
         all_boxes = [b for p in pages for b in p.boxes if b.visible]
         archive, font_css = _build_font_archive_and_css(all_boxes)
+        font_cache: Dict[str, str] = {}
 
         for p_model in pages:
             page = pdf.new_page(width=p_model.width, height=p_model.height)
@@ -611,16 +673,19 @@ def export_docx_to_pdf(orig_docx_path: Path, pages: List[PageModel], output_pdf_
                     continue
                 rect = fitz.Rect(box.x, box.y, box.x + max(8.0, box.w), box.y + max(8.0, box.h + 6.0))
                 if box.bg_color:
-                    hex_c = box.bg_color.lstrip("#")
-                    if len(hex_c) == 6:
+                    safe_bg = sanitize_hex_color(box.bg_color, "")
+                    if safe_bg:
+                        hex_c = safe_bg.lstrip("#")
                         rgb = tuple(int(hex_c[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
                         page.draw_rect(rect, color=None, fill=rgb, overlay=True)
                 snippet = _box_to_html_snippet(box)
-                page.insert_htmlbox(rect, snippet, css=font_css, archive=archive, scale_low=0.55, overlay=True)
+                try:
+                    page.insert_htmlbox(rect, snippet, css=font_css, archive=archive, scale_low=0.55, overlay=True)
+                except Exception:
+                    _fallback_insert_text(page, rect, box, font_cache)
         output_pdf_path.parent.mkdir(parents=True, exist_ok=True)
         pdf.save(str(output_pdf_path), deflate=True)
     finally:
         pdf.close()
-        patched_docx.unlink(missing_ok=True)
 
     return output_pdf_path

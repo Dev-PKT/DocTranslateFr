@@ -322,8 +322,9 @@ html, body {
   border-radius: 10px;
   padding: 12px 16px;
 }
-.engine-banner strong { color: #fcd34d; display: block; margin-bottom: 3px; }
+.engine-banner > div > strong { color: #fcd34d; display: block; margin-bottom: 3px; }
 .engine-banner p { margin: 0; color: var(--text-muted); font-size: 12.5px; }
+.engine-banner p strong { color: #fde68a; }
 
 .recent-section {
   margin-top: 34px;

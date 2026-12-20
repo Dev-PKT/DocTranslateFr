@@ -164,8 +164,8 @@ def _translate_opus_plain_chunk(text: str) -> str:
     leading = text[: len(text) - len(text.lstrip())]
     trailing = text[len(text.rstrip()) :]
 
-    # Preserve leading numbered label prefix like "01 Ghosthack" -> don't strip leading 0
-    prefix_match = re.match(r"^(\d{1,3}\s+)(.+)$", stripped)
+    # Preserve leading 2-digit list label prefix like "01 Item" (never split "100 days of summer")
+    prefix_match = re.match(r"^(0\d\s+)([A-ZÀ-ÖØ-Þ].*)$", stripped)
     num_prefix = ""
     core = stripped
     if prefix_match:
@@ -224,7 +224,9 @@ def translate_plain_opus_big(text: str, source_lang: str = "auto") -> str:
     if src != "en":
         if is_nllb_installed():
             return translate_plain_nllb(text, source_lang=src)
-        return text
+        raise RuntimeError(
+            f"Langue détectée '{src}' : OPUS-MT Big ne couvre que EN→FR. Installez le palier Équilibré (NLLB-200) pour cette langue."
+        )
     out_lines = [
         _translate_opus_plain_chunk(line) if line.strip() else ""
         for line in text.split("\n")
@@ -239,7 +241,9 @@ def translate_html_opus_big(html_fragment: str, plain_fallback: str, source_lang
     if src != "en":
         if is_nllb_installed():
             return translate_html_nllb(html_fragment, plain_fallback, source_lang=src)
-        return plain_fallback, html_fragment
+        raise RuntimeError(
+            f"Langue détectée '{src}' : OPUS-MT Big ne couvre que EN→FR. Installez le palier Équilibré (NLLB-200) pour cette langue."
+        )
 
     if not html_fragment or not re.search(r"<(b|i|u|span|strong|em|br)\b", html_fragment, flags=re.IGNORECASE):
         translated = translate_plain_opus_big(plain_fallback or html_fragment, source_lang="en")

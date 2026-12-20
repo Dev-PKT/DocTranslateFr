@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import os
 import re
+from functools import lru_cache
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+
+from .html_safe import sanitize_font_name
 
 WINDOWS_FONTS_DIR = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
 LINUX_FONT_DIRS = [
@@ -210,13 +213,14 @@ def parse_pdf_font_name(raw_name: str) -> Tuple[str, bool, bool]:
     if base and len(base) <= 40:
         # Insert spaces before capitals if camelcase like 'MyFontName'
         pretty = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", base).strip()
-        return pretty, is_bold, is_italic
+        return sanitize_font_name(pretty), is_bold, is_italic
 
     return "Arial", is_bold, is_italic
 
 
+@lru_cache(maxsize=1)
 def get_available_system_fonts() -> List[str]:
-    """Return a clean list of font families installed on this Windows machine."""
+    """Return a clean list of font families installed on Windows or Linux."""
     preferred = [
         "Arial",
         "Calibri",
@@ -237,30 +241,45 @@ def get_available_system_fonts() -> List[str]:
         "Century Gothic",
     ]
     available: List[str] = []
-    existing_lower = set()
     if WINDOWS_FONTS_DIR.exists():
+        existing_lower = set()
         try:
             existing_lower = {p.name.lower() for p in WINDOWS_FONTS_DIR.iterdir() if p.is_file()}
         except OSError:
             existing_lower = set()
-
-    for fam in preferred:
-        info = FONT_TTF_MAP.get(fam)
-        if not info or not existing_lower:
-            available.append(fam)
-            continue
-        if any(f.lower() in existing_lower for f in info["regular"]):
-            available.append(fam)
+        for fam in preferred:
+            info = FONT_TTF_MAP.get(fam)
+            if not info or not existing_lower:
+                available.append(fam)
+                continue
+            if any(f.lower() in existing_lower for f in info["regular"]):
+                available.append(fam)
+    else:
+        # Linux / Docker: advertise metric-compatible families backed by installed Liberation/DejaVu TTFs
+        linux_existing = set()
+        for ldir in LINUX_FONT_DIRS:
+            if ldir.exists():
+                try:
+                    linux_existing.update(p.name.lower() for p in ldir.iterdir() if p.is_file())
+                except OSError:
+                    continue
+        if any(f.lower() in linux_existing for f in LINUX_TTF_MAP["Arial"]["regular"]):
+            available.extend(["Arial", "Verdana", "Tahoma", "Trebuchet MS"])
+        if any(f.lower() in linux_existing for f in LINUX_TTF_MAP["Times New Roman"]["regular"]):
+            available.extend(["Times New Roman", "Georgia"])
+        if any(f.lower() in linux_existing for f in LINUX_TTF_MAP["Courier New"]["regular"]):
+            available.append("Courier New")
 
     if not available:
         available = ["Arial", "Times New Roman", "Courier New", "Georgia", "Verdana"]
     return available
 
 
+@lru_cache(maxsize=256)
 def find_ttf_path(family: str, bold: bool = False, italic: bool = False) -> Optional[Path]:
     """Locate the closest matching system TTF file (Windows C:\\Windows\\Fonts or Linux Liberation/DejaVu)."""
     style = "bold_italic" if (bold and italic) else "bold" if bold else "italic" if italic else "regular"
-    canonical = PDF_FONT_ALIASES.get(re.sub(r"[^a-z0-9]", "", family.lower()), family)
+    canonical = PDF_FONT_ALIASES.get(re.sub(r"[^a-z0-9]", "", (family or "Arial").lower()), family or "Arial")
 
     if WINDOWS_FONTS_DIR.exists():
         info = FONT_TTF_MAP.get(canonical) or FONT_TTF_MAP.get("Arial")
@@ -288,7 +307,7 @@ def find_ttf_path(family: str, bold: bool = False, italic: bool = False) -> Opti
 
 
 def css_font_stack(family: str) -> str:
-    fam = (family or "Arial").replace('"', "").replace("'", "")
+    fam = sanitize_font_name(family, "Arial")
     lower = fam.lower()
     if any(k in lower for k in ("times", "georgia", "cambria", "garamond", "palatino", "serif", "antiqua")):
         fallback = "Georgia, serif"
