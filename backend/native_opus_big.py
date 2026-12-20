@@ -12,8 +12,9 @@ import httpx
 from .native_mt import detect_language
 from .native_nllb import is_nllb_installed, translate_html_nllb, translate_plain_nllb
 
-BASE_DIR = Path(__file__).resolve().parent.parent
-OPUS_DIR = BASE_DIR / "data" / "models" / "opus_big_en_fr"
+from .paths import DATA_DIR
+
+OPUS_DIR = DATA_DIR / "models" / "opus_big_en_fr"
 OPUS_REPO = "craftwise/ct2-opus-mt-tc-big-en-fr-int8"
 OPUS_FILES = [
     "config.json",

@@ -11,8 +11,9 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import httpx
 
-BASE_DIR = Path(__file__).resolve().parent.parent
-MODELS_DIR = BASE_DIR / "data" / "models"
+from .paths import DATA_DIR
+
+MODELS_DIR = DATA_DIR / "models"
 MODELS_DIR.mkdir(parents=True, exist_ok=True)
 
 ARGOS_INDEX_URL = "https://raw.githubusercontent.com/argosopentech/argospm-index/main/index.json"

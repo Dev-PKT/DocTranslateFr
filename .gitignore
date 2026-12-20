@@ -9,3 +9,6 @@ data/runtime/
 tests/samples/
 *.log
 .env
+build/
+dist/
+*.spec

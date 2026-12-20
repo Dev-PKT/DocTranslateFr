@@ -9,8 +9,9 @@ from typing import List, Optional
 
 from .models import ProjectMeta, ProjectModel
 
-BASE_DIR = Path(__file__).resolve().parent.parent
-DATA_DIR = BASE_DIR / "data" / "projects"
+from .paths import DATA_DIR as _ROOT_DATA_DIR
+
+DATA_DIR = _ROOT_DATA_DIR / "projects"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 

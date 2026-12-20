@@ -61,8 +61,7 @@ from .translator import (
     translate_text_box,
 )
 
-BASE_DIR = Path(__file__).resolve().parent.parent
-STATIC_DIR = BASE_DIR / "static"
+from .paths import STATIC_DIR
 
 app = FastAPI(title="DocTranslateFR", version="1.0.0")
 app.add_middleware(
@@ -93,7 +92,7 @@ def _orig_file_path(project: ProjectModel) -> Path:
 
 @app.get("/api/health")
 async def health():
-    return {"status": "ok", "app": "DocTranslateFR"}
+    return {"status": "ok", "app": "DocTranslateFR", "mode": "desktop"}
 
 
 @app.get("/api/engines")
@@ -861,19 +860,14 @@ if STATIC_DIR.exists():
 
 
 @app.get("/")
-async def landing():
-    landing_file = STATIC_DIR / "landing.html"
-    if landing_file.exists():
-        return FileResponse(str(landing_file))
+async def index():
     index_file = STATIC_DIR / "index.html"
-    if index_file.exists():
-        return FileResponse(str(index_file))
-    return {"message": "DocTranslateFR API is running."}
+    if not index_file.exists():
+        return {"message": "DocTranslateFR Desktop API is running."}
+    return FileResponse(str(index_file))
 
 
 @app.get("/app")
-async def studio_app():
-    index_file = STATIC_DIR / "index.html"
-    if not index_file.exists():
-        return {"message": "DocTranslateFR studio UI missing."}
-    return FileResponse(str(index_file))
+async def studio_redirect():
+    return FileResponse(str(STATIC_DIR / "index.html"))
+

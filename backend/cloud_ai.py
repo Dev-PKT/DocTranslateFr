@@ -13,8 +13,9 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import httpx
 from pydantic import BaseModel, Field
 
-BASE_DIR = Path(__file__).resolve().parent.parent
-AI_CONFIG_PATH = BASE_DIR / "data" / "ai_config.json"
+from .paths import DATA_DIR
+
+AI_CONFIG_PATH = DATA_DIR / "ai_config.json"
 AI_CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
 
 

@@ -11,8 +11,9 @@ import httpx
 
 from .native_mt import detect_language
 
-BASE_DIR = Path(__file__).resolve().parent.parent
-NLLB_DIR = BASE_DIR / "data" / "models" / "nllb_200_600m"
+from .paths import DATA_DIR
+
+NLLB_DIR = DATA_DIR / "models" / "nllb_200_600m"
 NLLB_REPO = "JustFrederik/nllb-200-distilled-600M-ct2-int8"
 NLLB_FILES = [
     "config.json",

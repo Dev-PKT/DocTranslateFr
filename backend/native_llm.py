@@ -13,9 +13,10 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import httpx
 
-BASE_DIR = Path(__file__).resolve().parent.parent
-RUNTIME_DIR = BASE_DIR / "data" / "runtime" / "llama"
-LLM_DIR = BASE_DIR / "data" / "models" / "llm"
+from .paths import DATA_DIR
+
+RUNTIME_DIR = DATA_DIR / "runtime" / "llama"
+LLM_DIR = DATA_DIR / "models" / "llm"
 MODEL_FILENAME = "qwen2.5-3b-instruct-q4_k_m.gguf"
 MODEL_PATH = LLM_DIR / MODEL_FILENAME
 MODEL_URL = f"https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/{MODEL_FILENAME}"
