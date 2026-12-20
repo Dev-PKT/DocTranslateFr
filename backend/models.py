@@ -110,93 +110,63 @@ class ProjectModel(BaseModel):
 
 
 class TranslationSettings(BaseModel):
-    provider: Literal["cloud"] = "cloud"
-    source_lang: str = "auto"
+    source_lang: str = Field(default="auto", max_length=16)
     tone: Literal["faithful", "professional", "concise"] = "faithful"
     preserve_inline_styles: bool = True
-    auto_fit: bool = True
-
-class AddAIProviderRequest(BaseModel):
-    preset: str = "custom"
-    name: str
-    base_url: str = ""
-    api_key: str
-    model: str = ""
-    enabled: bool = True
-    is_free_tier: bool = True
-
-
-class UpdateAIProviderRequest(BaseModel):
-    name: Optional[str] = None
-    base_url: Optional[str] = None
-    api_key: Optional[str] = None
-    model: Optional[str] = None
-    enabled: Optional[bool] = None
-    is_free_tier: Optional[bool] = None
-
-
-class ReorderAIProvidersRequest(BaseModel):
-    ordered_ids: List[str]
-
-
-class SaveAIConfigOptionsRequest(BaseModel):
-    fallback_to_native: Optional[bool] = None
-    batch_size: Optional[int] = None
 
 
 class AIProviderPayload(BaseModel):
-    id: str = ""
-    preset: str = "custom"
-    name: str
-    base_url: str = ""
-    api_key: str
-    model: str = ""
+    id: str = Field(default="", max_length=64)
+    preset: str = Field(default="custom", max_length=32)
+    name: str = Field(max_length=80)
+    base_url: str = Field(default="", max_length=300)
+    api_key: str = Field(max_length=512)
+    model: str = Field(default="", max_length=140)
     enabled: bool = True
     is_free_tier: bool = True
 
 
 class TranslateRequest(BaseModel):
     settings: TranslationSettings
-    providers: List[AIProviderPayload] = Field(default_factory=list)
-    box_ids: Optional[List[str]] = None
-    page_index: Optional[int] = None
+    providers: List[AIProviderPayload] = Field(default_factory=list, max_length=20)
+    box_ids: Optional[List[str]] = Field(default=None, max_length=5000)
+    page_index: Optional[int] = Field(default=None, ge=0, le=500)
     only_untranslated: bool = False
 
 
 class BulkKeepOriginalRequest(BaseModel):
-    box_ids: List[str]
+    box_ids: List[str] = Field(max_length=5000)
     keep: bool = True
 
 
 class BulkMoveItem(BaseModel):
-    id: str
-    x: float
-    y: float
+    id: str = Field(max_length=64)
+    x: float = Field(ge=0.0, le=20000.0)
+    y: float = Field(ge=0.0, le=20000.0)
 
 
 class BulkMoveRequest(BaseModel):
-    items: List[BulkMoveItem]
+    items: List[BulkMoveItem] = Field(max_length=5000)
 
 
 class UpdateBoxRequest(BaseModel):
-    x: Optional[float] = None
-    y: Optional[float] = None
-    w: Optional[float] = None
-    h: Optional[float] = None
-    html: Optional[str] = None
-    translated_text: Optional[str] = None
-    font: Optional[str] = None
-    font_size: Optional[float] = None
-    color: Optional[str] = None
-    bg_color: Optional[str] = None
+    x: Optional[float] = Field(default=None, ge=0.0, le=20000.0)
+    y: Optional[float] = Field(default=None, ge=0.0, le=20000.0)
+    w: Optional[float] = Field(default=None, ge=1.0, le=20000.0)
+    h: Optional[float] = Field(default=None, ge=1.0, le=20000.0)
+    html: Optional[str] = Field(default=None, max_length=200_000)
+    translated_text: Optional[str] = Field(default=None, max_length=100_000)
+    font: Optional[str] = Field(default=None, max_length=64)
+    font_size: Optional[float] = Field(default=None, ge=2.0, le=200.0)
+    color: Optional[str] = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+    bg_color: Optional[str] = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
     clear_bg_color: bool = False
     bold: Optional[bool] = None
     italic: Optional[bool] = None
     underline: Optional[bool] = None
     align: Optional[Literal["left", "center", "right", "justify"]] = None
-    line_height: Optional[float] = None
-    letter_spacing: Optional[float] = None
+    line_height: Optional[float] = Field(default=None, ge=0.5, le=5.0)
+    letter_spacing: Optional[float] = Field(default=None, ge=-5.0, le=30.0)
     visible: Optional[bool] = None
-    locked: Optional[bool] = None
     keep_original: Optional[bool] = None
     status: Optional[Literal["original", "translated", "edited"]] = None

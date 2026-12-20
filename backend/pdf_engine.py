@@ -9,10 +9,13 @@ import pymupdf as fitz  # PyMuPDF
 from PIL import Image
 
 from .font_utils import css_font_stack, find_ttf_path, parse_pdf_font_name
+from .html_safe import sanitize_font_name, sanitize_hex_color, sanitize_html_fragment
 from .models import PageModel, TextBox, TextRun
 from .translator import runs_to_html, strip_html
 
 RENDER_SCALE = 2.0  # 144 DPI crisp canvas preview
+MAX_PAGE_PIXELS = 4_500_000  # Adaptive cap to prevent OOM on huge page MediaBoxes
+DEFAULT_MAX_PDF_PAGES = 60  # Override via parse_pdf(..., max_pages=...)
 
 
 def _int_color_to_hex(color_int: int) -> str:
@@ -57,10 +60,8 @@ def _sample_bg_color(img: Image.Image, bbox: Tuple[float, float, float, float], 
 
 
 def _hex_brightness(hex_color: str) -> float:
-    h = (hex_color or "#000000").lstrip("#")
-    if len(h) != 6:
-        return 0.0
-    r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    safe = sanitize_hex_color(hex_color, "#000000").lstrip("#")
+    r, g, b = int(safe[0:2], 16), int(safe[2:4], 16), int(safe[4:6], 16)
     return 0.299 * r + 0.587 * g + 0.114 * b
 
 
@@ -517,18 +518,8 @@ def _dominant_style(runs: List[TextRun]) -> Tuple[str, float, str, bool, bool]:
     return max(weights.items(), key=lambda kv: kv[1])[0]
 
 
-def _remove_text_from_page(page: fitz.Page, rects: Optional[List[fitz.Rect]] = None) -> None:
+def _remove_text_from_page(page: fitz.Page, rects: List[fitz.Rect]) -> None:
     """Surgically strip text while keeping ALL images, gradients, shapes, and vector lines intact."""
-    if rects is None:
-        raw = page.get_text("dict")
-        rects = []
-        for b in raw.get("blocks", []):
-            if b.get("type") == 0:
-                for ln in b.get("lines", []):
-                    for sp in ln.get("spans", []):
-                        bb = sp.get("bbox")
-                        if bb:
-                            rects.append(fitz.Rect(bb))
     for r in rects:
         if r.is_empty or r.is_infinite:
             continue
@@ -541,7 +532,7 @@ def _remove_text_from_page(page: fitz.Page, rects: Optional[List[fitz.Rect]] = N
         )
 
 
-def parse_pdf(pdf_path: Path, project_id: str, assets_dir: Path) -> List[PageModel]:
+def parse_pdf(pdf_path: Path, project_id: str, assets_dir: Path, max_pages: int = DEFAULT_MAX_PDF_PAGES) -> List[PageModel]:
     """Extract every page's clean background, original preview, and column-accurate TextBoxes."""
     try:
         doc = fitz.open(str(pdf_path))
@@ -557,21 +548,29 @@ def parse_pdf(pdf_path: Path, project_id: str, assets_dir: Path) -> List[PageMod
     if len(doc) == 0:
         doc.close()
         raise ValueError("Ce PDF ne contient aucune page.")
+    if max_pages > 0 and len(doc) > max_pages:
+        count = len(doc)
+        doc.close()
+        raise ValueError(f"Ce PDF contient {count} pages (limite : {max_pages} pages).")
 
     pages: List[PageModel] = []
 
     try:
         clean_doc = fitz.open(str(pdf_path))
-        mat = fitz.Matrix(RENDER_SCALE, RENDER_SCALE)
 
         for p_idx in range(len(doc)):
             page = doc[p_idx]
             pw = float(page.rect.width)
             ph = float(page.rect.height)
+            area = max(1.0, pw * ph)
+            page_scale = min(RENDER_SCALE, (MAX_PAGE_PIXELS / area) ** 0.5)
+            page_scale = max(0.5, page_scale)
+            mat = fitz.Matrix(page_scale, page_scale)
 
             orig_fname = f"page_{p_idx}_orig.png"
             orig_pix = page.get_pixmap(matrix=mat, alpha=False)
             orig_pix.save(str(assets_dir / orig_fname))
+            del orig_pix
 
             segments, all_redact_rects, has_images = _build_visual_segments(page)
             para_groups = _merge_vertical_paragraphs(segments)
@@ -710,17 +709,17 @@ def parse_pdf(pdf_path: Path, project_id: str, assets_dir: Path) -> List[PageMod
                             break
 
                 # Check background contrast
-                bg_hex = _sample_bg_color(bg_img, (box.orig_x, box.orig_y, box.orig_x + box.orig_w, box.orig_y + box.orig_h), RENDER_SCALE) or "#ffffff"
+                bg_hex = _sample_bg_color(bg_img, (box.orig_x, box.orig_y, box.orig_x + box.orig_w, box.orig_y + box.orig_h), page_scale) or "#ffffff"
                 low_contrast = abs(_hex_brightness(box.color) - _hex_brightness(bg_hex)) < 26.0
 
                 if is_layered_logo or low_contrast:
                     box.keep_original = True
-                    # Also clean doubled wordmark string if layered (e.g. 'ACMEWORDWORD' -> 'ACMEWORD')
-                    if len(box.original_text) >= 6:
-                        import re as _re
-                        box.original_text = _re.sub(r"([A-Za-z0-9]{3,})\1$", r"\1", box.original_text)
+                    # Only deduplicate doubled wordmark string when actually layered (never truncate e.g. '100000')
+                    if is_layered_logo and len(box.original_text) >= 6:
+                        box.original_text = re.sub(r"([A-Za-z0-9]{3,})\1$", r"\1", box.original_text)
 
             bg_img.close()
+            del bg_pix
 
             has_scanned_warning = has_images and total_chars < 15
 
@@ -744,47 +743,54 @@ def parse_pdf(pdf_path: Path, project_id: str, assets_dir: Path) -> List[PageMod
 
 
 def _build_font_archive_and_css(boxes: List[TextBox]) -> Tuple[Optional[fitz.Archive], str]:
-    win_fonts = Path(r"C:\Windows\Fonts")
     archive = fitz.Archive()
-    added_dirs = set()
+    added_files = set()
     font_faces: List[str] = []
     seen = set()
 
     for fam in sorted({b.font for b in boxes if b.font}):
+        safe_fam = sanitize_font_name(fam, "Arial")
         for bold in (False, True):
             for italic in (False, True):
-                ttf = find_ttf_path(fam, bold=bold, italic=italic)
-                if not ttf:
+                ttf = find_ttf_path(safe_fam, bold=bold, italic=italic)
+                if not ttf or not ttf.exists():
                     continue
-                if ttf.parent not in added_dirs:
-                    archive.add(str(ttf.parent))
-                    added_dirs.add(ttf.parent)
-                key = (fam.lower(), bold, italic)
+                if ttf.name not in added_files:
+                    try:
+                        archive.add(ttf.read_bytes(), ttf.name)
+                        added_files.add(ttf.name)
+                    except OSError:
+                        continue
+                key = (safe_fam.lower(), bold, italic)
                 if key in seen:
                     continue
                 seen.add(key)
                 weight = "bold" if bold else "normal"
                 style = "italic" if italic else "normal"
                 font_faces.append(
-                    f"@font-face {{ font-family: '{fam}'; src: url('{ttf.name}'); font-weight: {weight}; font-style: {style}; }}"
+                    f"@font-face {{ font-family: '{safe_fam}'; src: url('{ttf.name}'); font-weight: {weight}; font-style: {style}; }}"
                 )
-    if not added_dirs and win_fonts.exists():
-        archive.add(str(win_fonts))
-    return (archive if added_dirs or win_fonts.exists() else None), "\n".join(font_faces)
+    return (archive if added_files else None), "\n".join(font_faces)
 
 
 def _box_to_html_snippet(box: TextBox) -> str:
-    content = box.html if box.html else html_lib.escape(box.translated_text or box.original_text).replace("\n", "<br>")
+    content = (
+        sanitize_html_fragment(box.html)
+        if box.html
+        else html_lib.escape(box.translated_text or box.original_text, quote=True).replace("\n", "<br>")
+    )
     font_stack = css_font_stack(box.font)
     weight = "bold" if box.bold else "normal"
     style = "italic" if box.italic else "normal"
     decoration = "underline" if box.underline else "none"
-    bg_css = f"background-color: {box.bg_color};" if box.bg_color else ""
-    align = box.align or "left"
+    safe_color = sanitize_hex_color(box.color, "#000000")
+    safe_bg = sanitize_hex_color(box.bg_color, "") if box.bg_color else ""
+    bg_css = f"background-color: {safe_bg};" if safe_bg else ""
+    align = box.align if box.align in ("left", "center", "right", "justify") else "left"
     wrap_css = "white-space: nowrap;" if box.single_line and "<br" not in content.lower() and "\n" not in content else ""
     return (
         f'<div style="font-family: {font_stack}; font-size: {box.font_size:.2f}pt; '
-        f'color: {box.color}; font-weight: {weight}; font-style: {style}; '
+        f'color: {safe_color}; font-weight: {weight}; font-style: {style}; '
         f'text-decoration: {decoration}; text-align: {align}; '
         f'line-height: {box.line_height:.2f}; letter-spacing: {box.letter_spacing:.2f}pt; '
         f'margin: 0; padding: 0; {wrap_css} {bg_css}">{content}</div>'
@@ -815,6 +821,7 @@ def export_pdf(orig_pdf_path: Path, pages: List[PageModel], output_path: Path) -
     try:
         all_boxes = [b for p in pages for b in p.boxes if b.visible and not _should_keep_untouched(b)]
         archive, font_css = _build_font_archive_and_css(all_boxes)
+        font_cache: Dict[str, str] = {}
 
         for p_model in pages:
             if p_model.index >= len(doc):
@@ -838,8 +845,9 @@ def export_pdf(orig_pdf_path: Path, pages: List[PageModel], output_path: Path) -
                 rect = fitz.Rect(box.x, box.y, box.x + max(8.0, box.w), box.y + max(8.0, box.h))
 
                 if box.bg_color:
-                    hex_c = box.bg_color.lstrip("#")
-                    if len(hex_c) == 6:
+                    safe_bg = sanitize_hex_color(box.bg_color, "")
+                    if safe_bg:
+                        hex_c = safe_bg.lstrip("#")
                         rgb = tuple(int(hex_c[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
                         page.draw_rect(rect, color=None, fill=rgb, overlay=True)
 
@@ -856,22 +864,22 @@ def export_pdf(orig_pdf_path: Path, pages: List[PageModel], output_path: Path) -
                         overlay=True,
                     )
                     if spare < 0 and scale == 0:
-                        _fallback_insert_text(page, expanded, box)
+                        _fallback_insert_text(page, expanded, box, font_cache)
                 except Exception:
-                    _fallback_insert_text(page, expanded, box)
+                    _fallback_insert_text(page, expanded, box, font_cache)
 
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        doc.save(str(output_path), garbage=4, deflate=True)
+        doc.save(str(output_path), garbage=3, deflate=True)
     finally:
         doc.close()
 
     return output_path
 
 
-def _fallback_insert_text(page: fitz.Page, rect: fitz.Rect, box: TextBox) -> None:
+def _fallback_insert_text(page: fitz.Page, rect: fitz.Rect, box: TextBox, font_cache: Optional[Dict[str, str]] = None) -> None:
     plain = strip_html(box.html) if box.html else (box.translated_text or box.original_text)
-    hex_c = box.color.lstrip("#")
-    rgb = tuple(int(hex_c[i:i + 2], 16) / 255.0 for i in (0, 2, 4)) if len(hex_c) == 6 else (0, 0, 0)
+    safe_c = sanitize_hex_color(box.color, "#000000").lstrip("#")
+    rgb = tuple(int(safe_c[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
     align_map = {
         "left": fitz.TEXT_ALIGN_LEFT,
         "center": fitz.TEXT_ALIGN_CENTER,
@@ -880,8 +888,14 @@ def _fallback_insert_text(page: fitz.Page, rect: fitz.Rect, box: TextBox) -> Non
     }
     ttf = find_ttf_path(box.font, bold=box.bold, italic=box.italic)
     if ttf:
-        fontname = f"f_{box.id}"
-        page.insert_font(fontname=fontname, fontfile=str(ttf))
+        key = str(ttf)
+        if font_cache is not None and key in font_cache:
+            fontname = font_cache[key]
+        else:
+            fontname = f"fb_{len(font_cache) if font_cache is not None else 0}"
+            page.insert_font(fontname=fontname, fontfile=key)
+            if font_cache is not None:
+                font_cache[key] = fontname
     else:
         fontname = "helv"
     page.insert_textbox(

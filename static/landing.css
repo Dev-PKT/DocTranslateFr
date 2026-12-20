@@ -72,18 +72,6 @@ body {
   font-weight: 600;
 }
 .brand.small { font-size: 14px; }
-.brand-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background: linear-gradient(135deg, #2563eb, #6366f1);
-  font-size: 11px;
-  font-weight: 800;
-  color: #fff;
-}
 .brand-logo { width: 28px; height: 28px; border-radius: 7px; display: block; flex-shrink: 0; }
 .brand.small .brand-logo { width: 22px; height: 22px; border-radius: 5px; }
 .brand-name strong { color: #60a5fa; }
@@ -526,7 +514,6 @@ body {
   color: #ddd6fe;
   background: rgba(139, 92, 246, 0.22);
 }
-.ecard-badge.subtle { background: rgba(255,255,255,0.08); color: #cbd5e1; }
 .ecard h3 { margin: 0 0 10px; font-size: 21px; }
 .ecard p { color: var(--muted); font-size: 14.5px; margin: 0 0 18px; }
 .ecard p strong { color: var(--text); }

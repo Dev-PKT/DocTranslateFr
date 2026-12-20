@@ -1,11 +1,21 @@
-tests/
+# Environnements & cache Python
 .venv/
+venv/
 __pycache__/
 *.py[cod]
-data/projects/
-data/ai_config.json
-data/models/
-data/runtime/
-tests/samples/
-*.log
+*.egg-info/
+
+# Données utilisateur privées (jamais sur GitHub !)
+data/
 .env
+*.env
+
+# Fichiers de test locaux
+tests/
+
+# Builds bureau
+build/
+dist/
+release/
+DocTranslateFR.spec
+*.spec

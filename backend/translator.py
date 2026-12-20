@@ -4,6 +4,7 @@ import html as html_lib
 import re
 from typing import Any, Dict, List, Tuple
 
+from .html_safe import sanitize_font_name, sanitize_hex_color
 from .models import TextBox, TextRun
 
 LANG_NAMES: Dict[str, str] = {
@@ -36,8 +37,9 @@ _SKIP_RE = re.compile(
     r"|(?:https?://|www\.)\S+"
     r"|[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}"
     r"|[a-zA-Z0-9\-]+(?:\.[a-zA-Z0-9\-]+)+/\S*"
-    r"|[a-zA-Z0-9\-]+\.(?:com|de|org|net|io|audio|fr|co\.uk|eu|app|ai|dev|xyz|me)\b(?:/\S*)?"
-    r")$"
+    r"|[a-zA-Z0-9\-]+\.(?:com|de|org|net|io|fr|co\.uk|eu|app|ai|dev|xyz|me)\b(?:/\S*)?"
+    r")$",
+    re.IGNORECASE,
 )
 
 
@@ -67,14 +69,19 @@ def runs_to_html(runs: List[TextRun], base_font: str = "", base_size: float = 0.
     for r in runs:
         if not r.text:
             continue
-        escaped = html_lib.escape(r.text, quote=False).replace("\n", "<br>")
+        escaped = html_lib.escape(r.text, quote=True).replace("\n", "<br>")
         styles: List[str] = []
         if r.color and r.color.lower() != (base_color or "").lower():
-            styles.append(f"color:{r.color}")
+            safe_c = sanitize_hex_color(r.color, "")
+            if safe_c:
+                styles.append(f"color:{safe_c}")
         if r.font and base_font and r.font.lower() != base_font.lower():
-            styles.append(f"font-family:'{r.font}'")
+            safe_f = sanitize_font_name(r.font, "")
+            if safe_f:
+                styles.append(f"font-family:'{safe_f}'")
         if r.size and base_size and abs(r.size - base_size) >= 0.4:
-            styles.append(f"font-size:{r.size:.1f}pt")
+            sz = max(2.0, min(200.0, float(r.size)))
+            styles.append(f"font-size:{sz:.1f}pt")
         chunk = escaped
         if r.bold:
             chunk = f"<b>{chunk}</b>"
@@ -83,7 +90,7 @@ def runs_to_html(runs: List[TextRun], base_font: str = "", base_size: float = 0.
         if r.underline:
             chunk = f"<u>{chunk}</u>"
         if styles:
-            chunk = f'<span style="{";".join(styles)}">{chunk}</span>'
+            chunk = f'<span style="{html_lib.escape(";".join(styles), quote=True)}">{chunk}</span>'
         parts.append(chunk)
     return "".join(parts)
 
@@ -199,16 +206,7 @@ def html_to_runs(
 
 
 def _normalize_css_color(value: str, fallback: str = "#000000") -> str:
-    value = value.strip()
-    if value.startswith("#") and len(value) in (4, 7):
-        if len(value) == 4:
-            return "#" + "".join(ch * 2 for ch in value[1:]).lower()
-        return value.lower()
-    m = re.match(r"rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)", value, flags=re.IGNORECASE)
-    if m:
-        r, g, b = (max(0, min(255, int(x))) for x in m.groups())
-        return f"#{r:02x}{g:02x}{b:02x}"
-    return fallback
+    return sanitize_hex_color(value, fallback)
 
 
 def _prepare_tagged_source(box: TextBox, preserve_inline: bool) -> Tuple[str, bool]:

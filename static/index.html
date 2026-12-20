@@ -57,9 +57,9 @@
     </div>
 
     <div class="topbar-right">
-      <button id="btnEngineStatus" class="engine-pill offline" title="Configurer le moteur de traduction local">
+      <button id="btnEngineStatus" class="engine-pill offline" title="Configurer vos clés API IA (stockées dans votre navigateur)">
         <span class="dot"></span>
-        <span id="engineStatusText">Moteur local…</span>
+        <span id="engineStatusText">IA Cloud…</span>
       </button>
 
       <div class="split-cta" id="translateGroup" hidden>
@@ -72,7 +72,7 @@
           <button id="actTranslatePage">Traduire la page actuelle</button>
           <button id="actTranslateRemaining">Traduire uniquement les zones non traduites</button>
           <hr />
-          <button id="actOpenSettings">Paramètres du moteur local…</button>
+          <button id="actOpenSettings">Configurer mes clés API IA…</button>
         </div>
       </div>
 
@@ -315,10 +315,7 @@
       <div class="modal-body">
         <p class="modal-note">Ajoutez vos clés API gratuites ou payantes (Google Gemini, Groq, DeepL, OpenRouter, Mistral, OpenAI, Claude ou n'importe quelle IA compatible OpenAI). En cas de limite de quota, l'application bascule automatiquement sur la clé suivante.</p>
 
-        <select id="setProvider" hidden><option value="cloud" selected>cloud</option></select>
-
-        <!-- CLOUD AI MULTI-KEY FAILOVER PANEL -->
-        <div id="cloudAiGroup" class="field-group">
+        <div class="field-group" style="margin-top:0">
           <div class="packs-header">
             <label>Chaîne de clés IA (bascule auto sur limite/quota)</label>
             <button type="button" id="btnClearAiKeys" class="btn btn-ghost btn-xs" hidden title="Effacer toutes vos clés de ce navigateur">Tout effacer</button>
@@ -350,69 +347,6 @@
               <button type="button" id="btnAddAiKey" class="btn btn-primary btn-xs">Ajouter à la chaîne</button>
             </div>
           </div>
-
-          <input id="aiFallbackNative" type="checkbox" hidden />
-        </div>
-
-        <div id="nativeTierGroup" class="field-group" hidden>
-          <label>Niveau de traduction native</label>
-          <div class="tier-grid" id="tierCards">
-            <button type="button" class="tier-card" data-tier="fast">
-              <div class="tier-top"><strong>⚡ Rapide</strong><span class="tier-badge" id="tierBadgeFast">…</span></div>
-              <div class="tier-sub">Argos / CTranslate2 · ~80 Mo/langue</div>
-              <div class="tier-desc">Ultra rapide, idéal pour brouillon ou PC modeste.</div>
-            </button>
-            <button type="button" class="tier-card" data-tier="balanced">
-              <div class="tier-top"><strong>⚖️ Équilibré</strong><span class="tier-badge" id="tierBadgeBalanced">…</span></div>
-              <div class="tier-sub">NLLB-200 · 200 langues · ~620 Mo</div>
-              <div class="tier-desc">1 seul modèle pour presque toutes les langues, plus naturel.</div>
-            </button>
-            <button type="button" class="tier-card" data-tier="quality">
-              <div class="tier-top"><strong>✨ Qualité max</strong><span class="tier-badge" id="tierBadgeQuality">…</span></div>
-              <div class="tier-sub">OPUS-MT Big EN→FR · ~223 Mo</div>
-              <div class="tier-desc">Spécialisé EN→FR, très rapide (30× plus qu'un LLM), relais NLLB pour les autres langues.</div>
-            </button>
-          </div>
-          <div class="tier-actions" id="tierActionRow" hidden>
-            <span id="tierActionMsg" class="probe-msg grow"></span>
-            <button type="button" id="btnInstallTier" class="btn btn-primary btn-xs">Installer ce niveau</button>
-            <button type="button" id="btnDeleteTier" class="btn btn-ghost btn-xs" hidden>Supprimer</button>
-          </div>
-          <div id="tierInstallProgress" class="pack-progress" hidden>
-            <div class="progress-track"><div id="tierProgressBar" class="progress-bar" style="width:0%"></div></div>
-            <div id="tierProgressText" class="probe-msg">Téléchargement…</div>
-          </div>
-        </div>
-
-        <div id="nativePacksGroup" class="field-group" hidden>
-          <div class="packs-header">
-            <label>Packs de langues hors-ligne</label>
-            <button id="btnRefreshCatalog" type="button" class="btn btn-ghost btn-xs">Actualiser</button>
-          </div>
-          <input id="packSearch" type="search" class="search-input" placeholder="Filtrer une langue (espagnol, allemand, japonais…)" />
-          <div id="packInstallStatus" class="pack-progress" hidden>
-            <div class="progress-track"><div id="packProgressBar" class="progress-bar" style="width:0%"></div></div>
-            <div id="packProgressText" class="probe-msg">Téléchargement…</div>
-          </div>
-          <div id="nativePacksList" class="packs-list"></div>
-          <div class="probe-msg">
-            Les langues marquées « via Anglais » installent et utilisent automatiquement le relais Anglais → Français.
-          </div>
-        </div>
-
-        <div class="field-group" id="urlGroup" hidden>
-          <label for="setBaseUrl">Adresse du serveur local</label>
-          <input id="setBaseUrl" type="text" class="ctrl-input" value="http://127.0.0.1:1234/v1" />
-        </div>
-
-        <div class="field-group" id="modelGroup" hidden>
-          <label for="setModel">Modèle (laissez vide pour détection automatique)</label>
-          <div class="row-gap">
-            <input id="setModel" type="text" class="ctrl-input grow" list="modelSuggestions" placeholder="auto-détection" />
-            <datalist id="modelSuggestions"></datalist>
-            <button id="btnRefreshEngines" type="button" class="btn btn-secondary btn-sm">Tester</button>
-          </div>
-          <div id="engineProbeMsg" class="probe-msg"></div>
         </div>
 
         <div class="row-gap">
@@ -490,6 +424,6 @@
     <div id="loadingText">Analyse du document…</div>
   </div>
 
-  <script type="module" src="/static/app.js"></script>
+  <script src="/static/app.js"></script>
 </body>
 </html>

@@ -3,10 +3,6 @@
 const PT_TO_PX = 96 / 72; // 1.3333 px per PDF point at 100% zoom
 
 const DEFAULT_SETTINGS = {
-  provider: "cloud",
-  quality_tier: "fast",
-  base_url: "http://127.0.0.1:1234/v1",
-  model: "",
   source_lang: "auto",
   tone: "faithful",
   preserve_inline_styles: true,
@@ -136,8 +132,29 @@ function saveBoxDebounced(boxId, delay = 220) {
   clearTimeout(_patchTimers.get(boxId));
   _patchTimers.set(
     boxId,
-    setTimeout(() => saveBoxNow(boxId), delay)
+    setTimeout(() => {
+      _patchTimers.delete(boxId);
+      saveBoxNow(boxId);
+    }, delay)
   );
+}
+
+function clearPendingTimers() {
+  for (const t of _patchTimers.values()) clearTimeout(t);
+  _patchTimers.clear();
+  if (typeof _bulkMoveTimer !== "undefined" && _bulkMoveTimer) {
+    clearTimeout(_bulkMoveTimer);
+    _bulkMoveTimer = null;
+  }
+}
+
+async function flushPendingSaves() {
+  const pendingIds = Array.from(_patchTimers.keys());
+  for (const id of pendingIds) {
+    clearTimeout(_patchTimers.get(id));
+    _patchTimers.delete(id);
+    await saveBoxNow(id);
+  }
 }
 
 async function saveBoxNow(boxId) {
@@ -252,129 +269,23 @@ async function refreshEngines(silent = true) {
   }
 }
 
-function updateEngineUI(info, silent) {
+function updateEngineUI(info) {
   const pill = $("btnEngineStatus");
   const txt = $("engineStatusText");
   const banner = $("engineBanner");
 
-  let activeLabel = "";
-  let online = false;
-
-  const prov = state.settings.provider;
-  const nativeLangs = info.native?.languages || [];
-
-  if (prov === "cloud") {
-    const cnt = info.cloud?.count || 0;
-    if (cnt > 0) {
-      online = true;
-      activeLabel =
-        cnt === 1
-          ? `IA · ${info.cloud.primary}`
-          : `IA · ${info.cloud.primary} (+${cnt - 1} secours)`;
-    } else {
-      online = false;
-      activeLabel = "IA Cloud (ajouter une clé)";
-    }
-  } else if (info.mode === "web") { state.settings.provider = "cloud"; online = (info.cloud?.count || 0) > 0; activeLabel = online ? `IA · ${info.cloud.primary}` : "IA Cloud (ajouter une clé)"; } else if (prov === "native" && info.native?.available) {
-    const tier = state.settings.quality_tier || "fast";
-    const tiers = info.native.tiers || {};
-    if (tier === "quality") {
-      online = !!tiers.quality?.installed;
-      activeLabel = online ? "Natif · Qualité max (OPUS Big)" : "Qualité max (à installer)";
-    } else if (tier === "balanced") {
-      online = !!tiers.balanced?.installed;
-      activeLabel = online ? "Natif · Équilibré (NLLB)" : "Équilibré (à installer)";
-    } else if (nativeLangs.length > 0) {
-      online = true;
-      activeLabel =
-        nativeLangs.length === 1
-          ? `Natif · Rapide (${nativeLangs[0].name})`
-          : `Natif · Rapide (${nativeLangs.length} langues)`;
-    } else {
-      online = false;
-      activeLabel = "Natif (installer une langue)";
-    }
-  } else if (prov === "lmstudio" && info.lmstudio?.available) {
-    online = info.lmstudio.models.length > 0;
-    activeLabel = online
-      ? `LM Studio · ${shortModel(info.lmstudio.models[0])}`
-      : "LM Studio (aucun modèle)";
-  } else if (prov === "ollama" && info.ollama?.available) {
-    online = info.ollama.models.length > 0;
-    activeLabel = online
-      ? `Ollama · ${shortModel(info.ollama.models[0])}`
-      : "Ollama (aucun modèle)";
-  } else if (info.recommended?.provider === "native" && nativeLangs.length > 0) {
-    state.settings.provider = "native";
-    online = true;
-    activeLabel =
-      nativeLangs.length === 1
-        ? `Natif · ${nativeLangs[0].name} → FR`
-        : `Natif · ${nativeLangs.length} langues → FR`;
-    saveSettingsLocal();
-  } else if (info.recommended?.provider === "lmstudio" && info.lmstudio.models.length) {
-    state.settings.provider = "lmstudio";
-    state.settings.base_url = info.lmstudio.url;
-    if (!state.settings.model) state.settings.model = info.lmstudio.models[0];
-    online = true;
-    activeLabel = `LM Studio · ${shortModel(info.lmstudio.models[0])}`;
-    saveSettingsLocal();
-  } else if (info.recommended?.provider === "ollama" && info.ollama.models.length) {
-    state.settings.provider = "ollama";
-    state.settings.base_url = info.ollama.url;
-    if (!state.settings.model) state.settings.model = info.ollama.models[0];
-    online = true;
-    activeLabel = `Ollama · ${shortModel(info.ollama.models[0])}`;
-    saveSettingsLocal();
-  } else {
-    activeLabel = "Moteur local inactif";
-  }
+  const cnt = info.cloud?.count || 0;
+  const online = cnt > 0;
+  const activeLabel = online
+    ? cnt === 1
+      ? `IA · ${info.cloud.primary}`
+      : `IA · ${info.cloud.primary} (+${cnt - 1} secours)`
+    : "IA Cloud (ajouter une clé)";
 
   pill.classList.toggle("online", online);
   pill.classList.toggle("offline", !online);
   txt.textContent = activeLabel;
   banner.hidden = online;
-  if (!online && info.native?.available) {
-    $("engineBannerTitle").textContent = "Aucun pack de langue natif installé";
-    $("engineBannerDesc").innerHTML = "Cliquez sur <strong>Configurer</strong> pour télécharger un pack (ex. Anglais → Français) en un clic.";
-  }
-
-  if (!silent) {
-    const msgEl = $("engineProbeMsg");
-    if (online) {
-      msgEl.textContent = `Connecté : ${activeLabel}`;
-      msgEl.className = "probe-msg ok";
-    } else {
-      msgEl.textContent =
-        "Aucun serveur LLM détecté. Utilisez le traducteur natif intégré ou démarrez LM Studio / Ollama.";
-      msgEl.className = "probe-msg err";
-    }
-  }
-
-  populateModelSuggestions(info);
-}
-
-function shortModel(name) {
-  if (!name) return "";
-  const clean = name.split("/").pop();
-  return clean.length > 22 ? clean.slice(0, 20) + "…" : clean;
-}
-
-function populateModelSuggestions(info) {
-  const dl = $("modelSuggestions");
-  dl.innerHTML = "";
-  const prov = $("setProvider").value;
-  const list =
-    prov === "lmstudio"
-      ? info?.lmstudio?.models || []
-      : prov === "ollama"
-      ? info?.ollama?.models || []
-      : [];
-  for (const m of list) {
-    const opt = document.createElement("option");
-    opt.value = m;
-    dl.appendChild(opt);
-  }
 }
 
 // ---- Recent Projects ----
@@ -407,8 +318,12 @@ async function loadRecentProjects() {
       card.querySelector(".recent-del").addEventListener("click", async (e) => {
         e.stopPropagation();
         if (!confirm(`Supprimer « ${p.filename} » ?`)) return;
-        await apiJson(`/api/projects/${p.id}`, { method: "DELETE" });
-        loadRecentProjects();
+        try {
+          await apiJson(`/api/projects/${encodeURIComponent(p.id)}`, { method: "DELETE" });
+          loadRecentProjects();
+        } catch (err) {
+          toast("Erreur suppression : " + err.message, "err");
+        }
       });
       container.appendChild(card);
     }
@@ -420,6 +335,58 @@ function escapeHtml(s) {
 }
 function escapeAttr(s) {
   return escapeHtml(s);
+}
+
+// Strict client-side HTML allowlist sanitizer (defense-in-depth alongside backend html_safe.py)
+const _SAFE_TAGS = new Set(["B", "STRONG", "I", "EM", "U", "BR", "SPAN"]);
+const _DROP_TAGS = new Set(["SCRIPT", "STYLE", "IFRAME", "OBJECT", "EMBED", "SVG", "MATH", "TEMPLATE"]);
+function sanitizeHtmlFragment(fragment) {
+  if (!fragment) return "";
+  const tpl = document.createElement("template");
+  tpl.innerHTML = String(fragment);
+  const cleanNode = (node) => {
+    if (node.nodeType === Node.TEXT_NODE) return document.createTextNode(node.nodeValue || "");
+    if (node.nodeType !== Node.ELEMENT_NODE) return document.createDocumentFragment();
+    const tag = node.tagName.toUpperCase();
+    if (_DROP_TAGS.has(tag)) return document.createDocumentFragment();
+    if (!_SAFE_TAGS.has(tag)) {
+      const frag = document.createDocumentFragment();
+      for (const ch of node.childNodes) frag.appendChild(cleanNode(ch));
+      return frag;
+    }
+    if (tag === "BR") return document.createElement("br");
+    const el = document.createElement(tag.toLowerCase());
+    if (tag === "SPAN") {
+      const rawStyle = node.getAttribute("style") || "";
+      const safe = [];
+      for (const part of rawStyle.split(";")) {
+        const idx = part.indexOf(":");
+        if (idx < 0) continue;
+        const prop = part.slice(0, idx).trim().toLowerCase();
+        const val = part.slice(idx + 1).trim();
+        if (prop === "color" && (/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(val) || /^rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*[0-9.]+)?\s*\)$/i.test(val))) {
+          safe.push(`color:${val}`);
+        } else if (prop === "font-size" && /^\d{1,3}(?:\.\d{1,2})?pt$/i.test(val)) {
+          safe.push(`font-size:${val}`);
+        } else if (prop === "font-family") {
+          const cleanFont = val.split(",")[0].replace(/[^a-zA-Z0-9 _\-]/g, "").trim().slice(0, 48);
+          if (cleanFont) safe.push(`font-family:'${cleanFont}'`);
+        } else if (prop === "font-weight" && /^(normal|bold|bolder|lighter|[1-9]00)$/i.test(val)) {
+          safe.push(`font-weight:${val.toLowerCase()}`);
+        } else if (prop === "font-style" && /^(normal|italic|oblique)$/i.test(val)) {
+          safe.push(`font-style:${val.toLowerCase()}`);
+        } else if (prop === "text-decoration" && /underline/i.test(val)) {
+          safe.push("text-decoration:underline");
+        }
+      }
+      if (safe.length) el.setAttribute("style", safe.join(";"));
+    }
+    for (const ch of node.childNodes) el.appendChild(cleanNode(ch));
+    return el;
+  };
+  const out = document.createElement("div");
+  for (const ch of tpl.content.childNodes) out.appendChild(cleanNode(ch));
+  return out.innerHTML;
 }
 
 // ---- Upload & Open ----
@@ -499,6 +466,11 @@ function updateBulkBar() {
 }
 
 function setProject(proj) {
+  if (state.translateAbort) {
+    state.translateAbort.abort();
+    state.translateAbort = null;
+  }
+  clearPendingTimers();
   state.project = proj;
   state.currentPage = 0;
   clearSelection();
@@ -521,6 +493,11 @@ function setProject(proj) {
 }
 
 function showHome() {
+  if (state.translateAbort) {
+    state.translateAbort.abort();
+    state.translateAbort = null;
+  }
+  clearPendingTimers();
   state.project = null;
   clearSelection();
   $("bulkBar").hidden = true;
@@ -596,10 +573,10 @@ function renderSidebar() {
     item.className = "thumb-item" + (p.index === state.currentPage ? " active" : "");
     const done = p.boxes.filter((b) => b.status === "translated" || b.status === "edited").length;
     const previewHtml = p.orig_image
-      ? `<img src="${p.orig_image}" alt="Page ${p.index + 1}" />`
-      : `<span>Word · ${p.boxes.length} bloc${p.boxes.length > 1 ? "s" : ""}</span>`;
+      ? `<img src="${escapeAttr(p.orig_image)}" alt="Page ${p.index + 1}" loading="lazy" />`
+      : `<span>Word · ${Number(p.boxes.length)} bloc${p.boxes.length > 1 ? "s" : ""}</span>`;
     item.innerHTML = `
-      <div class="thumb-preview" style="aspect-ratio:${p.width}/${p.height}">${previewHtml}</div>
+      <div class="thumb-preview" style="aspect-ratio:${Number(p.width) || 1}/${Number(p.height) || 1}">${previewHtml}</div>
       <div class="thumb-caption"><span>Page ${p.index + 1}</span><span>${done}/${p.boxes.length}</span></div>
     `;
     item.addEventListener("click", () => {
@@ -785,10 +762,11 @@ function buildBoxElement(box, scale) {
 
   const content = document.createElement("div");
   content.className = "tbox-content";
-  content.innerHTML =
+  content.innerHTML = sanitizeHtmlFragment(
     state.viewMode === "original" || box.keep_original
       ? box.original_html || escapeHtml(box.original_text)
-      : box.html || escapeHtml(box.translated_text || box.original_text);
+      : box.html || escapeHtml(box.translated_text || box.original_text)
+  );
 
   if (box.id === state.editingBoxId) {
     content.contentEditable = "true";
@@ -1603,7 +1581,7 @@ async function runTranslation({ boxIds = null, pageIndex = null, onlyUntranslate
                 el.classList.remove("has-orig-crop");
                 el.style.backgroundImage = "";
                 const content = el.querySelector(".tbox-content");
-                if (content) content.innerHTML = box.html;
+                if (content) content.innerHTML = sanitizeHtmlFragment(box.html);
                 el.classList.add("translated");
                 if (state.settings.auto_fit && checkBoxOverflow(el, box)) {
                   autoFitted.push(box.id);
@@ -1641,8 +1619,8 @@ async function runTranslation({ boxIds = null, pageIndex = null, onlyUntranslate
           renderInspector();
           updateProgressSummary();
           if (ev.errors > 0 && ev.translated === 0) {
-            $("progressLabel").textContent = "Traduction impossible — vérifiez votre moteur local.";
-            toast(errMsg || "Moteur local indisponible.", "err");
+            $("progressLabel").textContent = "Traduction impossible — vérifiez vos clés API IA.";
+            toast(errMsg || "Aucune clé API IA disponible.", "err");
           } else {
             $("progressModal").hidden = true;
             toast(
@@ -1662,15 +1640,18 @@ async function runTranslation({ boxIds = null, pageIndex = null, onlyUntranslate
       toast("Erreur de traduction : " + err.message, "err");
     }
   } finally {
-    state.translateAbort = null;
+    if (state.translateAbort === controller) {
+      state.translateAbort = null;
+    }
   }
 }
 
 // ---- Export ----
-function triggerExport(fmt) {
+async function triggerExport(fmt) {
   if (!state.project) return;
+  await flushPendingSaves();
   toast(`Génération du fichier ${fmt.toUpperCase()}…`, "");
-  window.location.href = `/api/projects/${state.project.id}/export/${fmt}`;
+  window.location.href = `/api/projects/${encodeURIComponent(state.project.id)}/export/${encodeURIComponent(fmt)}`;
 }
 
 // ---- Event Wiring ----
@@ -1983,43 +1964,20 @@ function wireEvents() {
     });
   }
 
-  // Settings Modal
+  // Settings Modal (Web edition: browser localStorage BYOK only)
   const openSettings = async () => {
-    if (state.engines?.mode === "web") state.settings.provider = "cloud";
-    $("setProvider").value = state.settings.provider;
-    $("setBaseUrl").value = state.settings.base_url;
-    $("setModel").value = state.settings.model;
     $("setSourceLang").value = state.settings.source_lang;
     $("setTone").value = state.settings.tone;
     $("setPreserveStyles").checked = state.settings.preserve_inline_styles;
     $("setAutoFit").checked = state.settings.auto_fit;
-    toggleSettingsFields();
     $("settingsModal").hidden = false;
-    await refreshEngines(false);
-    if ($("setProvider").value === "cloud") {
-      loadCloudAiConfig();
-    } else if ($("setProvider").value === "native") {
-      await loadNativeTiers();
-      loadNativePacks(false);
-    }
+    await refreshEngines(true);
+    loadCloudAiConfig();
   };
   $("btnEngineStatus").addEventListener("click", openSettings);
   $("btnBannerSettings").addEventListener("click", openSettings);
   $("actOpenSettings").addEventListener("click", openSettings);
   $("closeSettings").addEventListener("click", () => ($("settingsModal").hidden = true));
-  $("setProvider").addEventListener("change", () => {
-    const p = $("setProvider").value;
-    if (p === "lmstudio") $("setBaseUrl").value = "http://127.0.0.1:1234/v1";
-    else if (p === "ollama") $("setBaseUrl").value = "http://127.0.0.1:11434";
-    toggleSettingsFields();
-    populateModelSuggestions(state.engines);
-    if (p === "cloud") {
-      loadCloudAiConfig();
-    } else if (p === "native") {
-      loadNativeTiers();
-      loadNativePacks(false);
-    }
-  });
   $("aiPresetSelect").addEventListener("change", applySelectedAiPreset);
   $("btnToggleKeyVis").addEventListener("click", () => {
     const inp = $("aiNewKey");
@@ -2033,23 +1991,7 @@ function wireEvents() {
     await refreshEngines(true);
     toast("Clés API effacées de votre navigateur.", "ok");
   });
-  $("aiFallbackNative").addEventListener("change", () => {});
-  document.querySelectorAll(".tier-card").forEach((card) => {
-    card.addEventListener("click", () => {
-      state.settings.quality_tier = card.dataset.tier;
-      renderTierCards();
-      toggleSettingsFields();
-    });
-  });
-  $("btnInstallTier").addEventListener("click", () => installSelectedTier());
-  $("btnDeleteTier").addEventListener("click", () => deleteSelectedTier());
-  $("btnRefreshCatalog").addEventListener("click", () => loadNativePacks(true));
-  $("packSearch").addEventListener("input", () => renderNativePacks());
-  $("btnRefreshEngines").addEventListener("click", () => refreshEngines(false));
   $("saveSettings").addEventListener("click", () => {
-    state.settings.provider = $("setProvider").value;
-    state.settings.base_url = $("setBaseUrl").value.trim();
-    state.settings.model = $("setModel").value.trim();
     state.settings.source_lang = $("setSourceLang").value;
     state.settings.tone = $("setTone").value;
     state.settings.preserve_inline_styles = $("setPreserveStyles").checked;
@@ -2167,26 +2109,6 @@ function wireEvents() {
   });
 }
 
-function toggleSettingsFields() {
-  if (state.engines?.mode === "web") {
-    $("cloudAiGroup").hidden = false;
-    $("nativeTierGroup").hidden = true;
-    $("nativePacksGroup").hidden = true;
-    $("urlGroup").hidden = true;
-    $("modelGroup").hidden = true;
-    return;
-  }
-  const prov = $("setProvider").value;
-  const isCloud = prov === "cloud";
-  const isNative = prov === "native";
-  const isFast = (state.settings.quality_tier || "quality") === "fast";
-  $("cloudAiGroup").hidden = !isCloud;
-  $("nativeTierGroup").hidden = !isNative;
-  $("nativePacksGroup").hidden = !(isNative && isFast);
-  $("urlGroup").hidden = isNative || isCloud;
-  $("modelGroup").hidden = isNative || isCloud;
-}
-
 // ---- Cloud AI API Key Manager (Browser localStorage + Auto-Failover Chain) ----
 let _aiConfigCache = null;
 
@@ -2194,7 +2116,6 @@ async function loadCloudAiConfig() {
   try {
     const cfg = await apiJson("/api/ai/config");
     _aiConfigCache = cfg;
-    $("aiFallbackNative").checked = false;
     populateAiPresets(cfg.presets || []);
     renderAiChainList(readLocalAiProviders());
   } catch (err) {
@@ -2354,282 +2275,6 @@ async function addAiKeyFromForm() {
   renderAiChainList(list);
   await refreshEngines(true);
   toast(`Clé « ${name} » enregistrée dans votre navigateur !`, "ok");
-}
-
-// ---- Native 3-Tier Quality Selector (Rapide / Équilibré / Qualité max) ----
-let _nativeTiersCache = null;
-
-async function loadNativeTiers() {
-  try {
-    _nativeTiersCache = await apiJson("/api/native/tiers");
-    renderTierCards();
-  } catch {}
-}
-
-function renderTierCards() {
-  const activeTier = state.settings.quality_tier || "fast";
-  document.querySelectorAll(".tier-card").forEach((c) => {
-    c.classList.toggle("active", c.dataset.tier === activeTier);
-  });
-
-  const info = _nativeTiersCache;
-  if (!info) return;
-
-  for (const [key, badgeId] of [
-    ["fast", "tierBadgeFast"],
-    ["balanced", "tierBadgeBalanced"],
-    ["quality", "tierBadgeQuality"],
-  ]) {
-    const el = $(badgeId);
-    const t = info[key];
-    if (!el || !t) continue;
-    el.textContent = t.installed ? "Prêt" : "À installer";
-    el.className = "tier-badge" + (t.installed ? " ready" : "");
-  }
-
-  const row = $("tierActionRow");
-  const msg = $("tierActionMsg");
-  const btnInst = $("btnInstallTier");
-  const btnDel = $("btnDeleteTier");
-  if (activeTier === "fast") {
-    row.hidden = true;
-    return;
-  }
-  const cur = info[activeTier];
-  if (!cur) return;
-  row.hidden = false;
-  if (cur.installed) {
-    msg.textContent = `${cur.engine} installé (${cur.size_mb} Mo) — prêt hors-ligne !`;
-    msg.className = "probe-msg ok grow";
-    btnInst.hidden = true;
-    btnDel.hidden = false;
-  } else {
-    msg.textContent = `${cur.engine} non installé (${cur.approx_size}).`;
-    msg.className = "probe-msg grow";
-    btnInst.hidden = false;
-    btnInst.textContent = `Installer (${cur.approx_size})`;
-    btnDel.hidden = true;
-  }
-}
-
-async function installSelectedTier() {
-  const tier = state.settings.quality_tier || "balanced";
-  if (tier === "fast") return;
-  const wrap = $("tierInstallProgress");
-  const bar = $("tierProgressBar");
-  const txt = $("tierProgressText");
-  wrap.hidden = false;
-  bar.style.width = "0%";
-  txt.textContent = "Démarrage du téléchargement…";
-  txt.className = "probe-msg";
-  $("btnInstallTier").disabled = true;
-
-  try {
-    const resp = await fetch(`/api/native/tiers/install/${tier}`, { method: "POST" });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    const reader = resp.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const parts = buffer.split("\n\n");
-      buffer = parts.pop() || "";
-
-      for (const chunk of parts) {
-        const line = chunk.trim();
-        if (!line.startsWith("data:")) continue;
-        const ev = JSON.parse(line.slice(5).trim());
-        if (ev.type === "progress") {
-          if (ev.total > 0) {
-            const pct = Math.min(99, Math.round((ev.done / ev.total) * 100));
-            bar.style.width = `${pct}%`;
-            txt.textContent = `${ev.message} ${pct}% (${(ev.done / 1048576).toFixed(1)} / ${(ev.total / 1048576).toFixed(1)} Mo)`;
-          } else {
-            txt.textContent = ev.message;
-          }
-        } else if (ev.type === "error") {
-          txt.textContent = "Erreur : " + ev.message;
-          txt.className = "probe-msg err";
-          toast("Échec installation : " + ev.message, "err");
-        } else if (ev.type === "done") {
-          bar.style.width = "100%";
-          txt.textContent = `Installé avec succès (${ev.info.size_mb} Mo) — prêt hors-ligne !`;
-          txt.className = "probe-msg ok";
-          toast("Moteur installé et prêt !", "ok");
-          await loadNativeTiers();
-          await refreshEngines(true);
-        }
-      }
-    }
-  } catch (err) {
-    txt.textContent = "Erreur : " + err.message;
-    txt.className = "probe-msg err";
-  } finally {
-    $("btnInstallTier").disabled = false;
-  }
-}
-
-async function deleteSelectedTier() {
-  const tier = state.settings.quality_tier;
-  if (tier !== "balanced" && tier !== "quality") return;
-  if (!confirm(`Supprimer le modèle « ${tier === "balanced" ? "Équilibré (NLLB-200)" : "Qualité max (Qwen 2.5 3B)"} » ?`)) return;
-  try {
-    await apiJson(`/api/native/tiers/${tier}`, { method: "DELETE" });
-    toast("Modèle supprimé.", "ok");
-    $("tierInstallProgress").hidden = true;
-    await loadNativeTiers();
-    await refreshEngines(true);
-  } catch (err) {
-    toast("Erreur : " + err.message, "err");
-  }
-}
-
-// ---- Native Language Packs Manager ----
-let _nativeCatalogCache = null;
-
-async function loadNativePacks(refresh = false) {
-  const listEl = $("nativePacksList");
-  listEl.innerHTML = `<div class="probe-msg" style="padding:8px">Chargement du catalogue…</div>`;
-  try {
-    const data = await apiJson(`/api/native/models${refresh ? "?refresh=true" : ""}`);
-    _nativeCatalogCache = data;
-    renderNativePacks();
-  } catch (err) {
-    listEl.innerHTML = `<div class="probe-msg err" style="padding:8px">Erreur : ${escapeHtml(err.message)}</div>`;
-  }
-}
-
-function renderNativePacks() {
-  const listEl = $("nativePacksList");
-  const data = _nativeCatalogCache;
-  if (!data) return;
-
-  const q = ($("packSearch").value || "").trim().toLowerCase();
-  const installedMap = new Map((data.installed || []).map((m) => [m.id, m]));
-  let rows = (data.catalog || []).slice();
-
-  // Installed first
-  rows.sort((a, b) => (b.installed ? 1 : 0) - (a.installed ? 1 : 0));
-  if (q) {
-    rows = rows.filter(
-      (r) =>
-        (r.label || "").toLowerCase().includes(q) ||
-        (r.from_name || "").toLowerCase().includes(q) ||
-        (r.from_code || "").toLowerCase().includes(q)
-    );
-  }
-
-  if (!rows.length) {
-    listEl.innerHTML = data.catalog_error
-      ? `<div class="probe-msg" style="padding:8px">Catalogue en ligne indisponible (${(data.installed || []).length} pack(s) déjà installés).</div>`
-      : `<div class="probe-msg" style="padding:8px">Aucune langue trouvée.</div>`;
-    return;
-  }
-
-  listEl.innerHTML = "";
-  for (const item of rows) {
-    const inst = installedMap.get(item.id);
-    const row = document.createElement("div");
-    row.className = "pack-row";
-    const meta = inst
-      ? `Installé · ${inst.size_mb} Mo`
-      : item.direct
-      ? "Modèle direct (hors-ligne)"
-      : "Via Anglais (hors-ligne)";
-    row.innerHTML = `
-      <div style="min-width:0">
-        <div><strong>${escapeHtml(item.label)}</strong> ${inst ? '<span class="pack-badge">Prêt</span>' : ""}</div>
-        <div class="pack-meta">${escapeHtml(meta)}</div>
-      </div>
-      <div style="flex-shrink:0">
-        ${
-          inst
-            ? `<button class="btn btn-ghost btn-xs" data-del="${escapeAttr(item.from_code)}:${escapeAttr(item.to_code)}">Supprimer</button>`
-            : `<button class="btn btn-secondary btn-xs" data-inst="${escapeAttr(item.from_code)}:${escapeAttr(item.to_code)}">Installer</button>`
-        }
-      </div>
-    `;
-    const btnInst = row.querySelector("[data-inst]");
-    if (btnInst) {
-      btnInst.addEventListener("click", () => {
-        const [fc, tc] = btnInst.dataset.inst.split(":");
-        installNativePack(fc, tc);
-      });
-    }
-    const btnDel = row.querySelector("[data-del]");
-    if (btnDel) {
-      btnDel.addEventListener("click", async () => {
-        const [fc, tc] = btnDel.dataset.del.split(":");
-        if (!confirm(`Supprimer le pack ${fc.toUpperCase()} → ${tc.toUpperCase()} ?`)) return;
-        await apiJson(`/api/native/models/${fc}/${tc}`, { method: "DELETE" });
-        toast("Pack supprimé.", "ok");
-        await loadNativePacks(false);
-        await refreshEngines(true);
-      });
-    }
-    listEl.appendChild(row);
-  }
-}
-
-async function installNativePack(fromCode, toCode) {
-  const box = $("packInstallStatus");
-  const bar = $("packProgressBar");
-  const txt = $("packProgressText");
-  box.hidden = false;
-  bar.style.width = "0%";
-  txt.textContent = `Préparation de ${fromCode.toUpperCase()} → ${toCode.toUpperCase()}…`;
-  txt.className = "probe-msg";
-
-  try {
-    const resp = await fetch(`/api/native/models/install/${fromCode}/${toCode}`, { method: "POST" });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    const reader = resp.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const parts = buffer.split("\n\n");
-      buffer = parts.pop() || "";
-
-      for (const chunk of parts) {
-        const line = chunk.trim();
-        if (!line.startsWith("data:")) continue;
-        const ev = JSON.parse(line.slice(5).trim());
-        if (ev.type === "status") {
-          txt.textContent = ev.message;
-        } else if (ev.type === "progress") {
-          if (ev.phase === "extract") {
-            bar.style.width = "100%";
-            txt.textContent = "Extraction du modèle local…";
-          } else if (ev.total > 0) {
-            const pct = Math.min(99, Math.round((ev.done / ev.total) * 100));
-            bar.style.width = `${pct}%`;
-            txt.textContent = `Téléchargement… ${pct}% (${(ev.done / 1048576).toFixed(1)} / ${(ev.total / 1048576).toFixed(1)} Mo)`;
-          }
-        } else if (ev.type === "error") {
-          txt.textContent = ev.message;
-          txt.className = "probe-msg err";
-          toast("Échec installation : " + ev.message, "err");
-        } else if (ev.type === "done") {
-          bar.style.width = "100%";
-          txt.textContent = `Pack installé (${ev.model.size_mb} Mo) — prêt hors-ligne !`;
-          txt.className = "probe-msg ok";
-          toast("Pack de langue installé !", "ok");
-          await loadNativePacks(false);
-          await refreshEngines(true);
-        }
-      }
-    }
-  } catch (err) {
-    txt.textContent = "Erreur : " + err.message;
-    txt.className = "probe-msg err";
-  }
 }
 
 // ---- Boot ----
