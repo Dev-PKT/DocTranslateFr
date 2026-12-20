@@ -23,10 +23,14 @@
       <nav class="nav-links">
         <a href="#features">Fonctionnalités</a>
         <a href="#how">Comment ça marche</a>
-        <a href="#engines">Moteurs IA</a>
+        <a href="#compare">Web vs Bureau</a>
       </nav>
       <div class="nav-actions">
-        <a href="/app" class="btn btn-primary">Ouvrir l'éditeur →</a>
+        <a href="https://github.com/Dev-PKT/DocTranslateFr/releases/latest/download/DocTranslateFR_Setup_1.0.0.exe" class="btn btn-secondary nav-dl" download="DocTranslateFR_Setup_1.0.0.exe" rel="noopener">
+          <svg viewBox="0 0 24 24" class="ico"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Installateur .exe</span>
+        </a>
+        <a href="/app" class="btn btn-primary">Version Web →</a>
       </div>
     </div>
   </header>
@@ -48,14 +52,20 @@
       </p>
       <div class="hero-cta">
         <a href="/app" class="btn btn-primary btn-lg">
-          Lancer l'éditeur gratuitement
+          Accéder à la version Web
           <svg viewBox="0 0 24 24" class="ico"><path d="M5 12h14m-6-6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </a>
-        <a href="#demo" class="btn btn-secondary btn-lg">Voir avant / après</a>
+        <a href="https://github.com/Dev-PKT/DocTranslateFr/releases/latest/download/DocTranslateFR_Setup_1.0.0.exe" class="btn btn-secondary btn-lg btn-download" download="DocTranslateFR_Setup_1.0.0.exe" rel="noopener">
+          <svg viewBox="0 0 24 24" class="ico"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Télécharger l'installateur</span>
+          <span class="btn-meta">Windows · 106 Mo</span>
+        </a>
+        <a href="#demo" class="btn btn-ghost btn-lg">Voir avant / après</a>
       </div>
       <div class="hero-trust">
         <span>✓ Aucun filigrane</span>
         <span>✓ Export PDF &amp; Word (.docx)</span>
+        <span>✓ Web &amp; Windows (.exe) hors-ligne</span>
         <span>✓ Bascule auto multi-IA gratuite</span>
       </div>
     </div>
@@ -218,34 +228,113 @@
     </div>
   </section>
 
-  <!-- ENGINES -->
-  <section class="section" id="engines">
-    <div class="container">
+  <!-- WEB VS DESKTOP COMPARISON -->
+  <section class="section" id="compare">
+    <div class="container" id="engines">
       <div class="section-head">
-        <span class="eyebrow">FLEXIBLE &amp; GRATUIT</span>
-        <h2>Choisissez votre moteur de traduction</h2>
+        <span class="eyebrow">DEUX ÉDITIONS GRATUITES</span>
+        <h2>Version Web ou Bureau Windows : quelle différence ?</h2>
+        <p>Le même éditeur visuel fidèle, décliné selon que vous préférez la simplicité du navigateur ou la puissance 100 % locale hors-ligne.</p>
       </div>
+
       <div class="engines-grid">
         <div class="ecard featured">
-          <span class="ecard-badge">Recommandé · Qualité maximale</span>
-          <h3>☁️ Chaîne Multi-IA (vos clés gratuites)</h3>
-          <p>Ajoutez Google Gemini, Groq, DeepL Free, OpenRouter, Mistral ou toute autre IA compatible OpenAI. L'app regroupe les textes en lots pour économiser vos quotas et bascule automatiquement en cas de limite atteinte.</p>
-          <ul>
-            <li>Comprend le contexte et le jargon métier</li>
-            <li>Préserve les balises gras / italique / couleur</li>
-            <li>Aucune carte bancaire requise sur les paliers gratuits</li>
+          <div class="ecard-top">
+            <span class="ecard-badge">Sans installation · Multi-plateforme</span>
+            <h3>🌐 Version Web</h3>
+            <p>Idéale pour traduire rapidement depuis n'importe quel appareil (Windows, Mac, Linux) sans rien installer. Elle fonctionne uniquement avec des <strong>clés API IA Cloud</strong> pour rester légère et rapide.</p>
+          </div>
+          <ul class="check-list">
+            <li><span class="mark yes">✓</span><span>Accès immédiat dans le navigateur, aucune mise à jour à gérer</span></li>
+            <li><span class="mark yes">✓</span><span>Chaîne Multi-IA gratuite à bascule automatique (Gemini, Groq, DeepL, OpenRouter, Mistral, OpenAI, Claude)</span></li>
+            <li><span class="mark yes">✓</span><span>Qualité rédactionnelle maximale sur le jargon métier</span></li>
+            <li><span class="mark no">—</span><span>Aucun moteur local hors-ligne (connexion internet requise)</span></li>
+            <li><span class="mark no">—</span><span>Fichiers traités via le serveur hébergeant l'application</span></li>
           </ul>
+          <div class="ecard-action">
+            <a href="/app" class="btn btn-primary btn-block">Accéder à la version Web →</a>
+          </div>
         </div>
-        <div class="ecard">
-          <span class="ecard-badge subtle">Windows .exe · Hors-ligne</span>
-          <h3>🖥️ Version Bureau complète</h3>
-          <p>Vous préférez traduire hors-ligne sans aucune clé API ? La version Windows <code>.exe</code> (branche <code>desktop</code>) intègre directement les moteurs locaux :</p>
-          <ul>
-            <li><strong>Rapide</strong> — Argos / CTranslate2</li>
-            <li><strong>Équilibré</strong> — NLLB-200 (200 langues → français)</li>
-            <li><strong>Qualité max</strong> — OPUS-MT Big EN→FR + LLM local</li>
+
+        <div class="ecard desktop-card">
+          <div class="ecard-top">
+            <span class="ecard-badge desktop">Windows .exe · 100 % local &amp; hors-ligne</span>
+            <h3>🖥️ Version Bureau Windows</h3>
+            <p>L'application complète en fenêtre native (sans navigateur ni console), pensée pour la <strong>confidentialité totale</strong> et la traduction <strong>hors-ligne sans clé API</strong>. Installation par utilisateur, sans droits administrateur.</p>
+          </div>
+          <ul class="check-list">
+            <li><span class="mark yes">✓</span><span>Moteurs hors-ligne intégrés : <strong>Rapide</strong> (Argos), <strong>Équilibré</strong> (NLLB-200, 200 langues) et <strong>Qualité max</strong> (OPUS-MT Big EN→FR + LLM local)</span></li>
+            <li><span class="mark yes">✓</span><span>Compatible aussi avec vos clés API IA Cloud en option</span></li>
+            <li><span class="mark yes">✓</span><span>100 % privé : documents, projets et clés restent sur votre PC</span></li>
+            <li><span class="mark yes">✓</span><span>Fonctionne sans internet après téléchargement des modèles</span></li>
+            <li><span class="mark note">i</span><span>Windows 10 / 11 (64 bits) · Installateur 106 Mo</span></li>
           </ul>
+          <div class="ecard-action">
+            <a href="https://github.com/Dev-PKT/DocTranslateFr/releases/latest/download/DocTranslateFR_Setup_1.0.0.exe" class="btn btn-secondary btn-block btn-download" download="DocTranslateFR_Setup_1.0.0.exe" rel="noopener">
+              <svg viewBox="0 0 24 24" class="ico"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>Télécharger l'installateur (.exe)</span>
+            </a>
+          </div>
         </div>
+      </div>
+
+      <div class="compare-table-wrap">
+        <table class="compare-table">
+          <thead>
+            <tr>
+              <th>Critère</th>
+              <th class="col-web">Version Web</th>
+              <th class="col-desktop">Bureau Windows (.exe)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Installation</td>
+              <td>Aucune (navigateur)</td>
+              <td>Installateur 106 Mo (sans admin)</td>
+            </tr>
+            <tr>
+              <td>Systèmes compatibles</td>
+              <td>Windows, macOS, Linux, tablette</td>
+              <td>Windows 10 / 11 (64 bits)</td>
+            </tr>
+            <tr>
+              <td>Fenêtre dédiée autonome</td>
+              <td><span class="tbl-no">Non (onglet navigateur)</span></td>
+              <td><span class="tbl-yes">Oui (fenêtre native WebView2)</span></td>
+            </tr>
+            <tr>
+              <td>Moteurs locaux hors-ligne</td>
+              <td><span class="tbl-no">Non</span></td>
+              <td><span class="tbl-yes">Argos · NLLB-200 · OPUS-MT Big · LLM local</span></td>
+            </tr>
+            <tr>
+              <td>Clés API IA Cloud (bascule auto)</td>
+              <td><span class="tbl-yes">Oui (principal)</span></td>
+              <td><span class="tbl-yes">Oui (optionnel)</span></td>
+            </tr>
+            <tr>
+              <td>Fonctionne sans internet</td>
+              <td><span class="tbl-no">Non</span></td>
+              <td><span class="tbl-yes">Oui (modèles locaux)</span></td>
+            </tr>
+            <tr>
+              <td>Stockage &amp; confidentialité</td>
+              <td>Serveur hébergeant l'application</td>
+              <td><span class="tbl-yes">100 % local sur votre ordinateur</span></td>
+            </tr>
+            <tr>
+              <td>Éditeur visuel, logos verrouillables &amp; export PDF / Word</td>
+              <td><span class="tbl-yes">Inclus</span></td>
+              <td><span class="tbl-yes">Inclus</span></td>
+            </tr>
+            <tr>
+              <td>Prix &amp; filigrane</td>
+              <td><span class="tbl-yes">Gratuit, sans filigrane</span></td>
+              <td><span class="tbl-yes">Gratuit, sans filigrane</span></td>
+            </tr>
+          </tbody>
+        </table>
       </div>
     </div>
   </section>
@@ -254,8 +343,15 @@
   <section class="section cta-section">
     <div class="container cta-box">
       <h2>Prêt à traduire votre premier document ?</h2>
-      <p>Ouvrez l'éditeur visuel maintenant, importez un PDF ou un Word et exportez la version française en quelques minutes.</p>
-      <a href="/app" class="btn btn-primary btn-lg">Ouvrir DocTranslateFR →</a>
+      <p>Lancez l'éditeur directement dans votre navigateur ou installez la version Windows complète pour traduire hors-ligne.</p>
+      <div class="cta-actions">
+        <a href="/app" class="btn btn-primary btn-lg">Accéder à la version Web →</a>
+        <a href="https://github.com/Dev-PKT/DocTranslateFr/releases/latest/download/DocTranslateFR_Setup_1.0.0.exe" class="btn btn-secondary btn-lg btn-download" download="DocTranslateFR_Setup_1.0.0.exe" rel="noopener">
+          <svg viewBox="0 0 24 24" class="ico"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Télécharger l'installateur (.exe)</span>
+        </a>
+      </div>
+      <div class="cta-meta">Installateur Windows 10/11 (64 bits) · DocTranslateFR_Setup_1.0.0.exe · 106 Mo · aucune donnée personnelle incluse</div>
     </div>
   </section>
 
@@ -266,7 +362,10 @@
         <span class="brand-name">DocTranslate<strong>FR</strong></span>
       </div>
       <div class="footer-note">Studio de traduction PDF &amp; Word à mise en page préservée</div>
-      <a href="/app" class="footer-link">Accéder à l'éditeur</a>
+      <div class="footer-links">
+        <a href="https://github.com/Dev-PKT/DocTranslateFr/releases/latest/download/DocTranslateFR_Setup_1.0.0.exe" class="footer-link subtle" download="DocTranslateFR_Setup_1.0.0.exe" rel="noopener">Installateur Windows (.exe)</a>
+        <a href="/app" class="footer-link">Accéder à la version Web</a>
+      </div>
     </div>
   </footer>
 
