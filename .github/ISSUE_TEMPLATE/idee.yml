@@ -1,0 +1,27 @@
+name: "💡 Idée d'amélioration"
+description: "Proposer une fonctionnalité / Suggest a feature"
+title: "[Idée] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: besoin
+    attributes:
+      label: "Le besoin / The need"
+      description: "Qu'essayez-vous de faire, et qu'est-ce qui vous bloque aujourd'hui ?"
+    validations:
+      required: true
+  - type: textarea
+    id: proposition
+    attributes:
+      label: "Votre proposition / Your idea"
+      description: "Comment vous imaginez la fonctionnalité."
+    validations:
+      required: true
+  - type: dropdown
+    id: version
+    attributes:
+      label: "Version concernée / Version concerned"
+      options:
+        - "Web"
+        - "Desktop Windows"
+        - "Les deux / Both"

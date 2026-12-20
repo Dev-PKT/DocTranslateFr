@@ -1,0 +1,51 @@
+name: "🐛 Bug / document qui casse"
+description: "Signaler un bug ou un document mal traduit / Report a bug or a badly translated document"
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: version
+    attributes:
+      label: "Version utilisée / Version used"
+      options:
+        - "Web (doctranslatefr.onrender.com)"
+        - "Desktop Windows"
+        - "Auto-hébergée / Self-hosted (Docker ou local)"
+    validations:
+      required: true
+  - type: dropdown
+    id: moteur
+    attributes:
+      label: "Moteur de traduction / Translation engine"
+      options:
+        - "Moteur préinstallé (desktop)"
+        - "Clé API (préciser laquelle ci-dessous)"
+        - "Ollama"
+        - "LM Studio"
+    validations:
+      required: true
+  - type: input
+    id: document
+    attributes:
+      label: "Document / Document"
+      description: "Type (PDF/DOCX), nombre de pages, langues source → cible. Ex. : PDF, 12 pages, EN → FR"
+    validations:
+      required: true
+  - type: textarea
+    id: probleme
+    attributes:
+      label: "Ce qui se passe / What happens"
+      description: "Décrivez le problème : mise en page cassée, texte manquant, erreur affichée… Joignez une capture si possible."
+    validations:
+      required: true
+  - type: textarea
+    id: attendu
+    attributes:
+      label: "Ce que vous attendiez / What you expected"
+  - type: checkboxes
+    id: anonymisation
+    attributes:
+      label: "Confidentialité / Privacy"
+      options:
+        - label: "Si je joins un document, je l'ai anonymisé (aucune donnée personnelle ou confidentielle). / If I attach a document, I anonymized it first."
+          required: true
