@@ -1,40 +1,38 @@
-# Héberger DocTranslateFR gratuitement
+# Héberger DocTranslateFR Web gratuitement
 
-Votre site contient maintenant :
-- **`/`** : la page de présentation moderne (`static/landing.html`)
+La branche **`web`** contient :
+- **`/`** : la page de présentation moderne avec comparatif Web vs Bureau (`static/landing.html`)
 - **`/app`** : l'éditeur complet PDF & Word (`static/index.html`)
 
-> 🔒 **Sécurité garantie** : le `.gitignore` et `.dockerignore` excluent automatiquement `data/ai_config.json` (vos clés API personnelles), `data/projects/` (vos PDF/Word) et les gros modèles locaux. Rien de privé n'est jamais envoyé sur GitHub ni dans Docker.
+> 🔒 **Sécurité & confidentialité** :
+> - Les **clés API IA** de chaque visiteur sont stockées **uniquement dans son navigateur (`localStorage`)** — jamais enregistrées sur le serveur.
+> - Chaque visiteur dispose d'une **session isolée** (`dtfr_session`, cookie `HttpOnly` / `SameSite=Lax` / `Secure` en HTTPS) : les projets importés sont séparés par session (`data/sessions/<id>/projects/`) et nettoyés automatiquement après **24 h d'inactivité**.
+> - Protection SSRF sur les URLs API personnalisées (`https://` public obligatoire), limite d'import de **50 Mo**, en-têtes de sécurité (`nosniff`, `DENY`, `no-store`).
 
 ---
 
-## Option 1 — Hugging Face Spaces *(Recommandé : 2 vCPU & **16 Go RAM gratuits** !)*
+## Option 1 — Render.com *(Déploiement GitHub en 2 minutes)*
 
-Idéal pour faire tourner aussi les modèles hors-ligne (**OPUS-MT Big** & **NLLB-200**) sans limite de mémoire.
+1. Poussez la branche `web` sur GitHub : `git push origin web`.
+2. Créez un compte gratuit sur [render.com](https://render.com).
+3. Cliquez sur **New + → Web Service**, choisissez `Dev-PKT/DocTranslateFr`.
+4. Vérifiez :
+   - **Branch** : **`web`**
+   - **Runtime** : **Docker**
+   - **Instance Type** : **Free** (512 Mo RAM — parfait pour la version `web` allégée)
+5. Cliquez sur **Create Web Service** (pas besoin de variables d'environnement : chaque utilisateur renseigne ses propres clés dans son navigateur).
+
+> Sur Render gratuit, le serveur s'endort après 15 min d'inactivité (~30 s au premier réveil).
+
+---
+
+## Option 2 — Hugging Face Spaces *(2 vCPU & 16 Go RAM gratuits)*
 
 1. Créez un compte gratuit sur [huggingface.co](https://huggingface.co).
-2. Allez dans **Spaces → Create new Space**.
-3. Nommez-le `doctranslatefr`, choisissez **SDK : Docker** (Blank), **Hardware : CPU basic (Free)**, puis **Create Space**.
-4. Importez le contenu du dossier `DocTranslateFR/` (sans `.venv/` ni `data/`) via Git ou l'interface web.
-5. Ajoutez un bloc d'en-tête YAML dans `README.md` du Space :
-   ```yaml
-   ---
-   title: DocTranslateFR
-   sdk: docker
-   app_port: 7860
-   ---
+2. Allez dans **Spaces → Create new Space** : `doctranslatefr`, **SDK : Docker** (Blank), **Hardware : CPU basic (Free)**.
+3. Poussez la branche `web` vers le Space (`README.md` contient déjà l'en-tête YAML `sdk: docker` / `app_port: 7860`) :
+   ```powershell
+   git remote add hf https://huggingface.co/spaces/<VOTRE_PSEUDO>/doctranslatefr
+   git push hf web:main
    ```
-6. Votre site est en ligne gratuitement sur `https://<votre-pseudo>-doctranslatefr.hf.space` !
-   *(Ajoutez vos clés gratuites Gemini / Groq / DeepL en toute sécurité dans **Settings → Variables and secrets** du Space : `GEMINI_API_KEY`, `GROQ_API_KEY`, `DEEPL_API_KEY`, etc.)*
-
----
-
-## Option 2 — Render.com *(Déploiement GitHub en 2 minutes)*
-
-1. Créez un dépôt GitHub et poussez le dossier `DocTranslateFR/`.
-2. Créez un compte gratuit sur [render.com](https://render.com).
-3. Cliquez sur **New → Blueprint** (il détecte automatiquement `render.yaml` !) ou **New → Web Service → Docker**.
-4. *(Optionnel)* Ajoutez vos variables d'environnement secrètes (`GEMINI_API_KEY`, `GROQ_API_KEY`, `DEEPL_API_KEY`).
-5. Cliquez sur **Deploy** : votre site sera accessible gratuitement sur `https://doctranslatefr.onrender.com` !
-
-> ⚠️ Sur Render gratuit, le serveur s'endort après 15 min d'inactivité (~30 s au premier réveil) et dispose de 512 Mo de RAM : utilisez plutôt le mode **☁️ IA Cloud** (Gemini / Groq / DeepL) sur Render, et préférez **Hugging Face Spaces (16 Go RAM)** si vous voulez aussi les moteurs hors-ligne intégrés.
+4. Votre site est en ligne sur `https://<votre-pseudo>-doctranslatefr.hf.space`.

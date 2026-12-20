@@ -176,10 +176,74 @@ async function saveBoxNow(boxId) {
   }
 }
 
+// ---- Browser localStorage API Key Helpers (never saved on server) ----
+const AI_STORAGE_KEY = "dtfr_ai_providers_v1";
+
+function maskApiKey(key) {
+  const k = (key || "").trim();
+  if (!k) return "";
+  if (k.length <= 8) return "•".repeat(k.length);
+  return `${k.slice(0, 4)}••••${k.slice(-4)}`;
+}
+
+function readLocalAiProviders() {
+  try {
+    const raw = localStorage.getItem(AI_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    let migrated = false;
+    const list = parsed
+      .filter((p) => p && typeof p === "object")
+      .map((p) => {
+        let model = (p.model || "").trim();
+        if (p.preset === "gemini" && ["", "gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"].includes(model)) {
+          model = "gemini-3.5-flash-lite";
+          migrated = true;
+        }
+        return {
+          id: p.id || Math.random().toString(36).slice(2, 12),
+          preset: p.preset || "custom",
+          name: (p.name || p.preset || "IA").trim(),
+          base_url: (p.base_url || "").trim(),
+          api_key: (p.api_key || "").trim(),
+          model,
+          enabled: p.enabled !== false,
+          is_free_tier: !!p.is_free_tier,
+        };
+      });
+    if (migrated) writeLocalAiProviders(list);
+    return list;
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalAiProviders(list) {
+  try {
+    localStorage.setItem(AI_STORAGE_KEY, JSON.stringify(list));
+  } catch (err) {
+    toast("Impossible d'enregistrer dans le navigateur : " + err.message, "err");
+  }
+}
+
+function buildLocalCloudStatus() {
+  const active = readLocalAiProviders().filter((p) => p.enabled && p.api_key);
+  return {
+    available: active.length > 0,
+    count: active.length,
+    primary: active[0]?.name || "",
+    names: active.map((p) => p.name),
+  };
+}
+
 // ---- Engine Probing ----
 async function refreshEngines(silent = true) {
   try {
     const info = await apiJson("/api/engines");
+    if (info.mode === "web" || info.storage === "local") {
+      info.cloud = buildLocalCloudStatus();
+    }
     state.engines = info;
     updateEngineUI(info, silent);
     return info;
@@ -1462,12 +1526,32 @@ async function runTranslation({ boxIds = null, pageIndex = null, onlyUntranslate
   $("progressLabel").textContent = "Connexion au moteur…";
 
   try {
+    const localProviders = readLocalAiProviders()
+      .filter((p) => p.enabled && p.api_key)
+      .map((p) => ({
+        id: p.id,
+        preset: p.preset,
+        name: p.name,
+        base_url: p.base_url,
+        api_key: p.api_key,
+        model: p.model,
+        enabled: true,
+        is_free_tier: p.is_free_tier,
+      }));
+    if (!localProviders.length) {
+      $("progressModal").hidden = true;
+      toast("Ajoutez d'abord une clé API IA dans les paramètres (stockée dans votre navigateur).", "err");
+      if (typeof $("btnEngineStatus").click === "function") $("btnEngineStatus").click();
+      return;
+    }
+
     const resp = await fetch(`/api/projects/${state.project.id}/translate`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal: controller.signal,
       body: JSON.stringify({
         settings: state.settings,
+        providers: localProviders,
         box_ids: boxIds,
         page_index: pageIndex,
         only_untranslated: onlyUntranslated,
@@ -1942,15 +2026,14 @@ function wireEvents() {
     inp.type = inp.type === "password" ? "text" : "password";
   });
   $("btnAddAiKey").addEventListener("click", addAiKeyFromForm);
-  $("aiFallbackNative").addEventListener("change", async (e) => {
-    try {
-      await apiJson("/api/ai/options", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ fallback_to_native: e.target.checked }),
-      });
-    } catch {}
+  $("btnClearAiKeys")?.addEventListener("click", async () => {
+    if (!confirm("Effacer toutes vos clés API de ce navigateur ?")) return;
+    writeLocalAiProviders([]);
+    renderAiChainList([]);
+    await refreshEngines(true);
+    toast("Clés API effacées de votre navigateur.", "ok");
   });
+  $("aiFallbackNative").addEventListener("change", () => {});
   document.querySelectorAll(".tier-card").forEach((card) => {
     card.addEventListener("click", () => {
       state.settings.quality_tier = card.dataset.tier;
@@ -2104,18 +2187,18 @@ function toggleSettingsFields() {
   $("modelGroup").hidden = isNative || isCloud;
 }
 
-// ---- Cloud AI API Key Manager & Failover Chain ----
+// ---- Cloud AI API Key Manager (Browser localStorage + Auto-Failover Chain) ----
 let _aiConfigCache = null;
 
 async function loadCloudAiConfig() {
   try {
     const cfg = await apiJson("/api/ai/config");
     _aiConfigCache = cfg;
-    $("aiFallbackNative").checked = !!cfg.fallback_to_native;
+    $("aiFallbackNative").checked = false;
     populateAiPresets(cfg.presets || []);
-    renderAiChainList(cfg.providers || []);
+    renderAiChainList(readLocalAiProviders());
   } catch (err) {
-    toast("Erreur chargement clés IA : " + err.message, "err");
+    toast("Erreur chargement des fournisseurs IA : " + err.message, "err");
   }
 }
 
@@ -2153,18 +2236,15 @@ function applySelectedAiPreset() {
 function renderAiChainList(providers) {
   const listEl = $("aiChainList");
   listEl.innerHTML = "";
+  const clearBtn = $("btnClearAiKeys");
+  if (clearBtn) clearBtn.hidden = !providers.length;
   if (!providers.length) {
-    listEl.innerHTML = `<div class="probe-msg" style="padding:8px;border:1px dashed var(--border-strong);border-radius:8px">Aucune clé IA ajoutée. Ajoutez par exemple <strong>Google Gemini</strong> + <strong>Groq</strong> + <strong>DeepL Free</strong> ci-dessous : l'app basculera automatiquement de l'une à l'autre dès qu'un quota est atteint !</div>`;
+    listEl.innerHTML = `<div class="probe-msg" style="padding:8px;border:1px dashed var(--border-strong);border-radius:8px">Aucune clé IA enregistrée dans ce navigateur. Ajoutez par exemple <strong>Google Gemini</strong> + <strong>Groq</strong> + <strong>DeepL Free</strong> ci-dessous : l'app basculera automatiquement en cas de limite atteinte.</div>`;
     return;
   }
   providers.forEach((p, idx) => {
     const row = document.createElement("div");
     row.className = "ai-row" + (p.enabled ? "" : " disabled");
-    const statusHint = p.in_cooldown
-      ? `<span style="color:#fcd34d"> · pause ${p.cooldown_seconds}s</span>`
-      : p.last_error
-      ? `<span style="color:#fca5a5" title="${escapeAttr(p.last_error)}"> · erreur</span>`
-      : "";
     row.innerHTML = `
       <div class="ai-row-left">
         <span class="ai-order-badge" title="Priorité de bascule">#${idx + 1}</span>
@@ -2174,23 +2254,22 @@ function renderAiChainList(providers) {
             <strong>${escapeHtml(p.name)}</strong>
             ${p.is_free_tier ? '<span class="ai-free-pill">Gratuit</span>' : ""}
           </div>
-          <div class="ai-key-tag">${escapeHtml(p.model || p.preset)} · ${escapeHtml(p.masked_key || "clé ok")}${statusHint}</div>
+          <div class="ai-key-tag">${escapeHtml(p.model || p.preset)} · ${escapeHtml(maskApiKey(p.api_key) || "clé ok")}</div>
         </div>
       </div>
       <div class="ai-row-actions">
         <button type="button" class="icon-btn" data-up="${escapeAttr(p.id)}" title="Monter" ${idx === 0 ? "disabled" : ""}>↑</button>
         <button type="button" class="icon-btn" data-down="${escapeAttr(p.id)}" title="Descendre" ${idx === providers.length - 1 ? "disabled" : ""}>↓</button>
         <button type="button" class="btn btn-secondary btn-xs" data-test="${escapeAttr(p.id)}">Tester</button>
-        ${p.from_env ? "" : `<button type="button" class="icon-btn" data-del="${escapeAttr(p.id)}" title="Supprimer">✕</button>`}
+        <button type="button" class="icon-btn" data-del="${escapeAttr(p.id)}" title="Supprimer">✕</button>
       </div>
     `;
-    row.querySelector("[data-toggle]").addEventListener("change", async (e) => {
-      _aiConfigCache = await apiJson(`/api/ai/providers/${p.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ enabled: e.target.checked }),
-      });
-      renderAiChainList(_aiConfigCache.providers);
+    row.querySelector("[data-toggle]").addEventListener("change", (e) => {
+      const list = readLocalAiProviders();
+      const target = list.find((x) => x.id === p.id);
+      if (target) target.enabled = e.target.checked;
+      writeLocalAiProviders(list);
+      renderAiChainList(list);
       refreshEngines(true);
     });
     row.querySelector("[data-up]")?.addEventListener("click", () => moveAiProvider(idx, -1));
@@ -2200,7 +2279,20 @@ function renderAiChainList(providers) {
       btn.disabled = true;
       btn.textContent = "…";
       try {
-        const res = await apiJson(`/api/ai/providers/${p.id}/test`, { method: "POST" });
+        const res = await apiJson("/api/ai/test", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            id: p.id,
+            preset: p.preset,
+            name: p.name,
+            base_url: p.base_url,
+            api_key: p.api_key,
+            model: p.model,
+            enabled: true,
+            is_free_tier: !!p.is_free_tier,
+          }),
+        });
         if (res.ok) {
           toast(`${p.name} OK (${res.latency_ms} ms) : « ${res.sample} »`, "ok");
         } else {
@@ -2213,28 +2305,25 @@ function renderAiChainList(providers) {
         btn.textContent = "Tester";
       }
     });
-    row.querySelector("[data-del]")?.addEventListener("click", async () => {
+    row.querySelector("[data-del]")?.addEventListener("click", () => {
       if (!confirm(`Supprimer « ${p.name} » ?`)) return;
-      _aiConfigCache = await apiJson(`/api/ai/providers/${p.id}`, { method: "DELETE" });
-      renderAiChainList(_aiConfigCache.providers);
+      const list = readLocalAiProviders().filter((x) => x.id !== p.id);
+      writeLocalAiProviders(list);
+      renderAiChainList(list);
       refreshEngines(true);
     });
     listEl.appendChild(row);
   });
 }
 
-async function moveAiProvider(idx, delta) {
-  const list = (_aiConfigCache?.providers || []).slice();
+function moveAiProvider(idx, delta) {
+  const list = readLocalAiProviders();
   const targetIdx = idx + delta;
   if (targetIdx < 0 || targetIdx >= list.length) return;
   const [moved] = list.splice(idx, 1);
   list.splice(targetIdx, 0, moved);
-  _aiConfigCache = await apiJson("/api/ai/providers/reorder", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ordered_ids: list.map((x) => x.id) }),
-  });
-  renderAiChainList(_aiConfigCache.providers);
+  writeLocalAiProviders(list);
+  renderAiChainList(list);
   refreshEngines(true);
 }
 
@@ -2249,27 +2338,22 @@ async function addAiKeyFromForm() {
     toast("Collez d'abord votre clé API.", "err");
     return;
   }
-  try {
-    _aiConfigCache = await apiJson("/api/ai/providers", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        preset,
-        name,
-        api_key: apiKey,
-        model,
-        base_url: baseUrl,
-        enabled: true,
-        is_free_tier: !!presetMeta?.is_free_tier,
-      }),
-    });
-    $("aiNewKey").value = "";
-    renderAiChainList(_aiConfigCache.providers);
-    await refreshEngines(true);
-    toast(`Clé « ${name} » ajoutée à la chaîne de bascule auto !`, "ok");
-  } catch (err) {
-    toast("Erreur ajout clé : " + err.message, "err");
-  }
+  const list = readLocalAiProviders();
+  list.push({
+    id: (crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "").slice(0, 12) : Date.now().toString(36)),
+    preset,
+    name,
+    api_key: apiKey,
+    model,
+    base_url: baseUrl,
+    enabled: true,
+    is_free_tier: !!presetMeta?.is_free_tier,
+  });
+  writeLocalAiProviders(list);
+  $("aiNewKey").value = "";
+  renderAiChainList(list);
+  await refreshEngines(true);
+  toast(`Clé « ${name} » enregistrée dans votre navigateur !`, "ok");
 }
 
 // ---- Native 3-Tier Quality Selector (Rapide / Équilibré / Qualité max) ----

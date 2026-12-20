@@ -144,8 +144,20 @@ class SaveAIConfigOptionsRequest(BaseModel):
     batch_size: Optional[int] = None
 
 
+class AIProviderPayload(BaseModel):
+    id: str = ""
+    preset: str = "custom"
+    name: str
+    base_url: str = ""
+    api_key: str
+    model: str = ""
+    enabled: bool = True
+    is_free_tier: bool = True
+
+
 class TranslateRequest(BaseModel):
     settings: TranslationSettings
+    providers: List[AIProviderPayload] = Field(default_factory=list)
     box_ids: Optional[List[str]] = None
     page_index: Optional[int] = None
     only_untranslated: bool = False

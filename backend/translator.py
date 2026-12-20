@@ -4,7 +4,6 @@ import html as html_lib
 import re
 from typing import Any, Dict, List, Tuple
 
-from .cloud_ai import load_ai_config
 from .models import TextBox, TextRun
 
 LANG_NAMES: Dict[str, str] = {
@@ -222,15 +221,15 @@ def _prepare_tagged_source(box: TextBox, preserve_inline: bool) -> Tuple[str, bo
 
 
 async def probe_cloud_engines() -> Dict[str, Any]:
-    ai_cfg = load_ai_config()
-    active_cloud = [p for p in ai_cfg.providers if p.enabled and p.api_key.strip()]
+    """Stateless web probe: user API keys live exclusively in browser localStorage."""
     return {
         "mode": "web",
+        "storage": "local",
         "cloud": {
-            "available": len(active_cloud) > 0,
-            "count": len(active_cloud),
-            "primary": active_cloud[0].name if active_cloud else "",
-            "names": [p.name for p in active_cloud],
+            "available": False,
+            "count": 0,
+            "primary": "",
+            "names": [],
         },
-        "recommended": {"provider": "cloud", "model": active_cloud[0].name} if active_cloud else None,
+        "recommended": None,
     }

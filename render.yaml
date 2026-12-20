@@ -4,6 +4,7 @@ services:
     runtime: docker
     plan: free
     dockerfilePath: ./Dockerfile
+    branch: web
     healthCheckPath: /api/health
     envVars:
       - key: PORT

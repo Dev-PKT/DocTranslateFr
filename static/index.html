@@ -321,6 +321,10 @@
         <div id="cloudAiGroup" class="field-group">
           <div class="packs-header">
             <label>Chaîne de clés IA (bascule auto sur limite/quota)</label>
+            <button type="button" id="btnClearAiKeys" class="btn btn-ghost btn-xs" hidden title="Effacer toutes vos clés de ce navigateur">Tout effacer</button>
+          </div>
+          <div class="probe-msg" style="margin-bottom:6px;padding:7px 9px;border-radius:7px;background:rgba(34,197,94,0.1);border:1px solid rgba(34,197,94,0.28);color:#bbf7d0">
+            🔒 Vos clés API restent stockées uniquement dans <strong>votre navigateur</strong> (<code>localStorage</code>). Elles ne sont jamais enregistrées sur le serveur.
           </div>
           <div id="aiChainList" class="ai-chain-list"></div>
 

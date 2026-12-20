@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import secrets
 import shutil
 import traceback
 import zipfile
@@ -9,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -17,28 +18,29 @@ from fastapi.staticfiles import StaticFiles
 from .cloud_ai import (
     AIProviderConfig,
     RateLimitError,
-    load_ai_config,
     public_ai_config,
-    save_ai_config,
     test_provider,
     translate_batch_with_failover,
 )
 from .docx_engine import export_docx, export_docx_to_pdf, parse_docx
 from .font_utils import get_available_system_fonts
 from .models import (
-    AddAIProviderRequest,
+    AIProviderPayload,
     BulkKeepOriginalRequest,
     BulkMoveRequest,
     ProjectMeta,
     ProjectModel,
-    ReorderAIProvidersRequest,
     TextBox,
     TranslateRequest,
-    UpdateAIProviderRequest,
     UpdateBoxRequest,
 )
 from .pdf_engine import export_pdf, parse_pdf
-from .store import ProjectStore
+from .store import (
+    ProjectStore,
+    cleanup_expired_sessions,
+    is_valid_session_id,
+    session_projects_dir,
+)
 from .translator import (
     LANG_NAMES,
     TONE_INSTRUCTIONS,
@@ -50,8 +52,11 @@ from .translator import (
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
+SESSION_COOKIE = "dtfr_session"
+SESSION_MAX_AGE = 7 * 24 * 3600
+MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MB
 
-app = FastAPI(title="DocTranslateFR Web", version="2.0.0")
+app = FastAPI(title="DocTranslateFR Web", version="2.1.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -59,7 +64,51 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-store = ProjectStore()
+
+def _is_https_request(request: Request) -> bool:
+    proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+    return proto == "https" or request.url.scheme.lower() == "https"
+
+
+def _get_store(request: Request) -> ProjectStore:
+    sid = getattr(request.state, "session_id", None)
+    if not is_valid_session_id(sid):
+        raise HTTPException(status_code=400, detail="Session invalide.")
+    return ProjectStore.for_session(sid, ensure_exists=False)
+
+
+@app.middleware("http")
+async def session_and_security_middleware(request: Request, call_next):
+    path = request.url.path
+    need_session = not path.startswith("/static/") and path != "/api/health"
+    new_cookie = False
+    if need_session:
+        sid = request.cookies.get(SESSION_COOKIE)
+        if not is_valid_session_id(sid):
+            sid = secrets.token_hex(16)
+            new_cookie = True
+            cleanup_expired_sessions()
+        request.state.session_id = sid
+
+    response = await call_next(request)
+
+    if new_cookie:
+        response.set_cookie(
+            key=SESSION_COOKIE,
+            value=request.state.session_id,
+            max_age=SESSION_MAX_AGE,
+            path="/",
+            httponly=True,
+            samesite="lax",
+            secure=_is_https_request(request),
+        )
+
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    if path.startswith("/api/") and "/assets/" not in path:
+        response.headers.setdefault("Cache-Control", "no-store")
+    return response
 
 
 def _find_box(project: ProjectModel, box_id: str) -> Optional[TextBox]:
@@ -70,7 +119,7 @@ def _find_box(project: ProjectModel, box_id: str) -> Optional[TextBox]:
     return None
 
 
-def _orig_file_path(project: ProjectModel) -> Path:
+def _orig_file_path(store: ProjectStore, project: ProjectModel) -> Path:
     pdir = store.project_dir(project.id)
     ext = ".pdf" if project.file_type == "pdf" else ".docx"
     return pdir / f"original{ext}"
@@ -118,7 +167,17 @@ def _detect_document_type(raw_path: Path, filename: str, content_type: str = "")
 
 @app.get("/api/health")
 async def health():
-    return {"status": "ok", "app": "DocTranslateFR", "mode": "web"}
+    return {"status": "ok", "app": "DocTranslateFR", "mode": "web", "storage": "local", "sessions": "isolated"}
+
+
+@app.delete("/api/session")
+async def clear_session(request: Request):
+    sid = getattr(request.state, "session_id", None)
+    if is_valid_session_id(sid):
+        sdir = session_projects_dir(sid).parent
+        if sdir.exists():
+            shutil.rmtree(sdir, ignore_errors=True)
+    return {"cleared": True}
 
 
 @app.get("/api/engines")
@@ -131,97 +190,59 @@ async def list_fonts():
     return {"fonts": get_available_system_fonts()}
 
 
-# ---- Cloud AI API Key Manager (Auto-Failover Chain) ----
+# ---- Stateless Cloud AI Endpoints (keys live in browser localStorage) ----
 
 @app.get("/api/ai/config")
 async def get_ai_config():
     return public_ai_config()
 
 
-@app.post("/api/ai/providers")
-async def add_ai_provider(req: AddAIProviderRequest):
+@app.post("/api/ai/test")
+async def test_ai_provider_stateless(req: AIProviderPayload):
     if not req.api_key.strip():
         raise HTTPException(status_code=400, detail="La clé API ne peut pas être vide.")
-    cfg = load_ai_config()
-    cfg.providers.append(
-        AIProviderConfig(
-            preset=req.preset,
-            name=req.name.strip() or req.preset.upper(),
-            base_url=req.base_url.strip(),
-            api_key=req.api_key.strip(),
-            model=req.model.strip(),
-            enabled=req.enabled,
-            is_free_tier=req.is_free_tier,
-        )
+    cfg = AIProviderConfig(
+        id=req.id or "test",
+        preset=req.preset,
+        name=req.name.strip() or req.preset.upper(),
+        base_url=req.base_url.strip(),
+        api_key=req.api_key.strip(),
+        model=req.model.strip(),
+        enabled=True,
+        is_free_tier=req.is_free_tier,
     )
-    return public_ai_config(save_ai_config(cfg))
+    return await test_provider(cfg)
 
 
-@app.patch("/api/ai/providers/{provider_id}")
-async def update_ai_provider(provider_id: str, req: UpdateAIProviderRequest):
-    cfg = load_ai_config()
-    target = next((p for p in cfg.providers if p.id == provider_id), None)
-    if not target:
-        raise HTTPException(status_code=404, detail="Fournisseur IA introuvable.")
-    for k, v in req.model_dump(exclude_unset=True).items():
-        if v is not None:
-            if k == "api_key" and not str(v).strip():
-                continue
-            setattr(target, k, v.strip() if isinstance(v, str) else v)
-    target.cooldown_until = 0.0
-    target.last_error = None
-    return public_ai_config(save_ai_config(cfg))
-
-
-@app.delete("/api/ai/providers/{provider_id}")
-async def delete_ai_provider(provider_id: str):
-    if provider_id.startswith("env_"):
-        raise HTTPException(status_code=400, detail="Cette clé vient d'une variable d'environnement.")
-    cfg = load_ai_config()
-    before = len(cfg.providers)
-    cfg.providers = [p for p in cfg.providers if p.id != provider_id]
-    if len(cfg.providers) == before:
-        raise HTTPException(status_code=404, detail="Fournisseur IA introuvable.")
-    return public_ai_config(save_ai_config(cfg))
-
-
-@app.post("/api/ai/providers/reorder")
-async def reorder_ai_providers(req: ReorderAIProvidersRequest):
-    cfg = load_ai_config()
-    by_id = {p.id: p for p in cfg.providers}
-    ordered = [by_id[i] for i in req.ordered_ids if i in by_id]
-    remaining = [p for p in cfg.providers if p.id not in req.ordered_ids]
-    cfg.providers = ordered + remaining
-    return public_ai_config(save_ai_config(cfg))
-
-
-@app.post("/api/ai/providers/{provider_id}/test")
-async def test_ai_provider(provider_id: str):
-    cfg = load_ai_config()
-    target = next((p for p in cfg.providers if p.id == provider_id), None)
-    if not target:
-        raise HTTPException(status_code=404, detail="Fournisseur IA introuvable.")
-    return await test_provider(target)
-
-
-# ---- Projects ----
+# ---- Session-Isolated Projects ----
 
 @app.get("/api/projects", response_model=List[ProjectMeta])
-async def get_projects():
-    return store.list_projects()
+async def get_projects(request: Request):
+    return _get_store(request).list_projects()
 
 
 @app.post("/api/projects/upload", response_model=ProjectModel)
-async def upload_document(file: UploadFile = File(...)):
+async def upload_document(request: Request, file: UploadFile = File(...)):
+    store = _get_store(request)
     filename = file.filename or "document"
     content_type = file.content_type or ""
     project_id, pdir = store.create_project_dir()
     assets_dir = pdir / "assets"
     tmp_path = pdir / "upload.tmp"
     try:
+        size_bytes = 0
         with tmp_path.open("wb") as out:
-            shutil.copyfileobj(file.file, out)
-        size_bytes = tmp_path.stat().st_size
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                size_bytes += len(chunk)
+                if size_bytes > MAX_UPLOAD_BYTES:
+                    raise HTTPException(
+                        status_code=413,
+                        detail="Fichier trop volumineux (limite : 50 Mo sur la version web).",
+                    )
+                out.write(chunk)
         if size_bytes == 0:
             raise HTTPException(status_code=400, detail="Le fichier importé est vide.")
         file_type = _detect_document_type(tmp_path, filename, content_type)
@@ -265,7 +286,8 @@ async def upload_document(file: UploadFile = File(...)):
 
 
 @app.get("/api/projects/{project_id}", response_model=ProjectModel)
-async def get_project(project_id: str):
+async def get_project(project_id: str, request: Request):
+    store = _get_store(request)
     proj = store.load(project_id)
     if not proj:
         raise HTTPException(status_code=404, detail="Projet introuvable.")
@@ -275,15 +297,19 @@ async def get_project(project_id: str):
 
 
 @app.delete("/api/projects/{project_id}")
-async def delete_project(project_id: str):
-    if not store.delete(project_id):
+async def delete_project(project_id: str, request: Request):
+    if not _get_store(request).delete(project_id):
         raise HTTPException(status_code=404, detail="Projet introuvable.")
     return {"deleted": True}
 
 
 @app.get("/api/projects/{project_id}/assets/{asset_name}")
-async def get_asset(project_id: str, asset_name: str):
-    pdir = store.project_dir(project_id)
+async def get_asset(project_id: str, asset_name: str, request: Request):
+    store = _get_store(request)
+    try:
+        pdir = store.project_dir(project_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Ressource introuvable.")
     target = pdir / "assets" / Path(asset_name).name
     if not target.exists():
         raise HTTPException(status_code=404, detail="Ressource introuvable.")
@@ -293,7 +319,8 @@ async def get_asset(project_id: str, asset_name: str):
 # ---- Box Editing ----
 
 @app.patch("/api/projects/{project_id}/boxes/{box_id}", response_model=TextBox)
-async def update_box(project_id: str, box_id: str, payload: UpdateBoxRequest):
+async def update_box(project_id: str, box_id: str, payload: UpdateBoxRequest, request: Request):
+    store = _get_store(request)
     proj = store.load(project_id)
     if not proj:
         raise HTTPException(status_code=404, detail="Projet introuvable.")
@@ -317,7 +344,8 @@ async def update_box(project_id: str, box_id: str, payload: UpdateBoxRequest):
 
 
 @app.post("/api/projects/{project_id}/boxes/{box_id}/reset", response_model=TextBox)
-async def reset_box(project_id: str, box_id: str):
+async def reset_box(project_id: str, box_id: str, request: Request):
+    store = _get_store(request)
     proj = store.load(project_id)
     if not proj:
         raise HTTPException(status_code=404, detail="Projet introuvable.")
@@ -330,7 +358,8 @@ async def reset_box(project_id: str, box_id: str):
 
 
 @app.post("/api/projects/{project_id}/boxes/{box_id}/keep-original", response_model=TextBox)
-async def toggle_keep_original(project_id: str, box_id: str, keep: bool = True):
+async def toggle_keep_original(project_id: str, box_id: str, request: Request, keep: bool = True):
+    store = _get_store(request)
     proj = store.load(project_id)
     if not proj:
         raise HTTPException(status_code=404, detail="Projet introuvable.")
@@ -343,7 +372,8 @@ async def toggle_keep_original(project_id: str, box_id: str, keep: bool = True):
 
 
 @app.post("/api/projects/{project_id}/boxes/keep-original-bulk", response_model=List[TextBox])
-async def bulk_toggle_keep_original(project_id: str, payload: BulkKeepOriginalRequest):
+async def bulk_toggle_keep_original(project_id: str, payload: BulkKeepOriginalRequest, request: Request):
+    store = _get_store(request)
     proj = store.load(project_id)
     if not proj:
         raise HTTPException(status_code=404, detail="Projet introuvable.")
@@ -361,7 +391,8 @@ async def bulk_toggle_keep_original(project_id: str, payload: BulkKeepOriginalRe
 
 
 @app.post("/api/projects/{project_id}/boxes/move-bulk", response_model=List[TextBox])
-async def bulk_move_boxes(project_id: str, payload: BulkMoveRequest):
+async def bulk_move_boxes(project_id: str, payload: BulkMoveRequest, request: Request):
+    store = _get_store(request)
     proj = store.load(project_id)
     if not proj:
         raise HTTPException(status_code=404, detail="Projet introuvable.")
@@ -378,13 +409,30 @@ async def bulk_move_boxes(project_id: str, payload: BulkMoveRequest):
     return updated
 
 
-# ---- Cloud AI Translation (SSE Streaming Batch + Auto-Failover) ----
+# ---- Cloud AI Translation (Stateless BYOK from localStorage + Auto-Failover) ----
 
 @app.post("/api/projects/{project_id}/translate")
-async def translate_project(project_id: str, req: TranslateRequest):
+async def translate_project(project_id: str, req: TranslateRequest, request: Request):
+    store = _get_store(request)
     proj = store.load(project_id)
     if not proj:
         raise HTTPException(status_code=404, detail="Projet introuvable.")
+
+    # Build ephemeral in-memory provider list strictly from request payload (never persisted)
+    request_providers = [
+        AIProviderConfig(
+            id=p.id or f"req_{i}",
+            preset=p.preset,
+            name=p.name,
+            base_url=p.base_url,
+            api_key=p.api_key,
+            model=p.model,
+            enabled=p.enabled,
+            is_free_tier=p.is_free_tier,
+        )
+        for i, p in enumerate(req.providers)
+        if p.enabled and p.api_key.strip()
+    ]
 
     targets: List[TextBox] = []
     wanted_ids = set(req.box_ids) if req.box_ids else None
@@ -409,7 +457,6 @@ async def translate_project(project_id: str, req: TranslateRequest):
             yield f"data: {json.dumps({'type': 'done', 'translated': 0, 'errors': 0})}\n\n"
             return
 
-        ai_cfg = load_ai_config()
         src_label = LANG_NAMES.get(req.settings.source_lang, req.settings.source_lang)
         tone_instr = TONE_INSTRUCTIONS.get(req.settings.tone, TONE_INSTRUCTIONS["faithful"])
 
@@ -442,8 +489,9 @@ async def translate_project(project_id: str, req: TranslateRequest):
         translated_by_key: Dict[str, tuple[str, str]] = {}
         unique_list = [(str(i), src, ht) for i, (src, ht) in enumerate(unique_items.values())]
         idx_to_key = {str(i): k for i, k in enumerate(unique_items.keys())}
-        batch_sz = max(5, min(35, ai_cfg.batch_size or 22))
+        batch_sz = 22
         switches: List[dict] = []
+        cooldowns: Dict[str, float] = {}
 
         def on_switch(from_name: str, to_name: str, reason: str):
             switches.append({"type": "provider_switch", "from": from_name, "to": to_name, "reason": reason})
@@ -457,6 +505,8 @@ async def translate_project(project_id: str, req: TranslateRequest):
                     source_lang=req.settings.source_lang,
                     source_lang_label=src_label,
                     tone_instr=tone_instr,
+                    providers=request_providers,
+                    cooldowns=cooldowns,
                     on_switch=on_switch,
                 )
                 for sw in switches:
@@ -494,7 +544,8 @@ async def translate_project(project_id: str, req: TranslateRequest):
 # ---- Exports ----
 
 @app.get("/api/projects/{project_id}/export/{fmt}")
-async def export_project(project_id: str, fmt: str):
+async def export_project(project_id: str, fmt: str, request: Request):
+    store = _get_store(request)
     proj = store.load(project_id)
     if not proj:
         raise HTTPException(status_code=404, detail="Projet introuvable.")
@@ -502,7 +553,7 @@ async def export_project(project_id: str, fmt: str):
     pdir = store.project_dir(project_id)
     exports_dir = pdir / "exports"
     exports_dir.mkdir(parents=True, exist_ok=True)
-    orig_path = _orig_file_path(proj)
+    orig_path = _orig_file_path(store, proj)
     stem = Path(proj.filename).stem
     if not orig_path.exists():
         raise HTTPException(status_code=404, detail="Fichier d'origine introuvable.")

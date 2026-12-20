@@ -2,20 +2,17 @@ from __future__ import annotations
 
 import asyncio
 import html as html_lib
+import ipaddress
 import json
-import os
 import re
+import socket
 import time
 import uuid
-from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
+from urllib.parse import urlparse
 
 import httpx
 from pydantic import BaseModel, Field
-
-BASE_DIR = Path(__file__).resolve().parent.parent
-AI_CONFIG_PATH = BASE_DIR / "data" / "ai_config.json"
-AI_CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
 
 
 class AIProviderConfig(BaseModel):
@@ -138,82 +135,72 @@ def mask_key(key: str) -> str:
     return f"{k[:4]}••••{k[-4:]}"
 
 
-def load_ai_config() -> AIConfig:
-    if AI_CONFIG_PATH.exists():
+def _redact_secret(text: str, secret: str) -> str:
+    if not text:
+        return ""
+    s = (secret or "").strip()
+    if s and len(s) >= 4:
+        return text.replace(s, "••••")
+    return text
+
+
+def _validate_public_https_url(raw_url: str, provider_name: str = "IA") -> str:
+    url = (raw_url or "").strip()
+    if not url:
+        raise RuntimeError(f"URL manquante pour {provider_name}.")
+    parsed = urlparse(url)
+    if parsed.scheme.lower() != "https":
+        raise RuntimeError(f"URL invalide pour {provider_name} : le protocole https:// est obligatoire.")
+    host = (parsed.hostname or "").strip().lower()
+    if not host or host in ("localhost", "localhost.localdomain") or host.endswith(".local"):
+        raise RuntimeError(f"Hôte interdit pour {provider_name} (adresse locale non autorisée).")
+    # Direct IP literal check
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified:
+            raise RuntimeError(f"Hôte interdit pour {provider_name} (adresse IP privée/réservée).")
+    except ValueError:
+        # Resolve hostname to prevent SSRF to internal/metadata IPs
         try:
-            cfg = AIConfig.model_validate_json(AI_CONFIG_PATH.read_text(encoding="utf-8"))
-        except Exception:
-            cfg = AIConfig()
-    else:
-        cfg = AIConfig()
-
-    # Auto-migrate deprecated Gemini 2.5 Flash entries to current gemini-3.5-flash-lite
-    migrated = False
-    for p in cfg.providers:
-        if p.preset == "gemini" and p.model.strip() in ("", "gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"):
-            p.model = "gemini-3.5-flash-lite"
-            p.last_error = None
-            migrated = True
-    if migrated:
-        try:
-            AI_CONFIG_PATH.write_text(cfg.model_dump_json(indent=2), encoding="utf-8")
-        except Exception:
-            pass
-
-    # Also surface any keys already set in Windows environment variables (without persisting them)
-    existing_presets = {p.preset for p in cfg.providers}
-    for preset in AI_PRESETS:
-        ev = preset.get("env_var")
-        if ev and os.environ.get(ev) and preset["preset"] not in existing_presets:
-            cfg.providers.append(
-                AIProviderConfig(
-                    id=f"env_{preset['preset']}",
-                    preset=preset["preset"],
-                    name=f"{preset['name']} (env)",
-                    base_url=preset["base_url"],
-                    api_key=os.environ[ev].strip(),
-                    model=preset["default_model"],
-                    enabled=True,
-                    is_free_tier=preset["is_free_tier"],
-                )
-            )
-    return cfg
+            infos = socket.getaddrinfo(host, parsed.port or 443, type=socket.SOCK_STREAM)
+        except socket.gaierror as exc:
+            raise RuntimeError(f"Nom de domaine introuvable pour {provider_name} : {host}") from exc
+        for info in infos:
+            ip_str = info[4][0]
+            ip = ipaddress.ip_address(ip_str)
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified:
+                raise RuntimeError(f"Hôte interdit pour {provider_name} (résolution vers IP non publique).")
+    return url.rstrip("/")
 
 
-def save_ai_config(cfg: AIConfig) -> AIConfig:
-    # Don't accidentally write temporary env-only rows into JSON with plaintext env secrets
-    persisted = cfg.model_copy(deep=True)
-    persisted.providers = [p for p in persisted.providers if not p.id.startswith("env_")]
-    AI_CONFIG_PATH.write_text(persisted.model_dump_json(indent=2), encoding="utf-8")
-    return load_ai_config()
+def normalize_provider_config(p: AIProviderConfig) -> AIProviderConfig:
+    """Apply preset defaults and auto-migrate deprecated Gemini model names in memory."""
+    preset_meta = _PRESET_MAP.get(p.preset, {})
+    model = (p.model or "").strip() or str(preset_meta.get("default_model", ""))
+    if p.preset == "gemini" and model in ("", "gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"):
+        model = "gemini-3.5-flash-lite"
+    base_url = (p.base_url or "").strip() or str(preset_meta.get("base_url", ""))
+    return p.model_copy(
+        update={
+            "name": (p.name or "").strip() or preset_meta.get("name", p.preset.upper()),
+            "base_url": base_url,
+            "api_key": (p.api_key or "").strip(),
+            "model": model,
+            "cooldown_until": 0.0,
+            "last_error": None,
+        }
+    )
 
 
 def public_ai_config(cfg: Optional[AIConfig] = None) -> Dict[str, Any]:
-    """Return config safe for frontend display (API keys masked)."""
-    c = cfg or load_ai_config()
-    now = time.time()
+    """Stateless web config: presets only — user keys are stored in browser localStorage."""
+    c = cfg or AIConfig()
     return {
-        "fallback_to_native": c.fallback_to_native,
+        "storage": "local",
+        "fallback_to_native": False,
         "batch_size": c.batch_size,
         "presets": AI_PRESETS,
-        "providers": [
-            {
-                "id": p.id,
-                "preset": p.preset,
-                "name": p.name,
-                "base_url": p.base_url,
-                "model": p.model,
-                "enabled": p.enabled,
-                "is_free_tier": p.is_free_tier,
-                "has_key": bool(p.api_key.strip()),
-                "masked_key": mask_key(p.api_key),
-                "from_env": p.id.startswith("env_"),
-                "in_cooldown": p.cooldown_until > now,
-                "cooldown_seconds": max(0, int(p.cooldown_until - now)),
-                "last_error": p.last_error,
-            }
-            for p in c.providers
-        ],
+        "providers": [],
     }
 
 
@@ -280,27 +267,28 @@ def _build_batch_system_prompt(source_lang_label: str, tone_instr: str) -> str:
 
 
 async def _call_gemini(p: AIProviderConfig, system_prompt: str, user_text: str, timeout: float = 45.0) -> str:
-    base = (p.base_url or "https://generativelanguage.googleapis.com/v1beta").rstrip("/")
+    base = _validate_public_https_url(p.base_url or "https://generativelanguage.googleapis.com/v1beta", p.name)
     model = (p.model or "gemini-3.5-flash-lite").strip()
-    url = f"{base}/models/{model}:generateContent?key={p.api_key}"
+    url = f"{base}/models/{model}:generateContent"
+    headers = {"x-goog-api-key": p.api_key, "Content-Type": "application/json"}
     payload = {
         "system_instruction": {"parts": [{"text": system_prompt}]},
         "contents": [{"role": "user", "parts": [{"text": user_text}]}],
         "generationConfig": {"temperature": 0.1},
     }
     async with httpx.AsyncClient(timeout=timeout) as client:
-        resp = await client.post(url, json=payload)
+        resp = await client.post(url, headers=headers, json=payload)
         # Auto-follow deprecation hints like "Please update your code to use models/gemini-3.5-flash-lite"
         if resp.status_code == 404:
             m = re.search(r"use\s+models/([a-zA-Z0-9._\-]+)", resp.text)
             if m and m.group(1) != model:
                 alt_model = m.group(1)
-                alt_url = f"{base}/models/{alt_model}:generateContent?key={p.api_key}"
-                resp = await client.post(alt_url, json=payload)
+                alt_url = f"{base}/models/{alt_model}:generateContent"
+                resp = await client.post(alt_url, headers=headers, json=payload)
         if _is_rate_limit_response(resp.status_code, resp.text):
             raise RateLimitError(f"Limite atteinte sur {p.name} (HTTP {resp.status_code})")
         if resp.status_code >= 400:
-            raise RuntimeError(f"{p.name} HTTP {resp.status_code} : {resp.text[:180]}")
+            raise RuntimeError(f"{p.name} HTTP {resp.status_code} : {_redact_secret(resp.text[:180], p.api_key)}")
         data = resp.json()
         cands = data.get("candidates") or []
         if not cands:
@@ -310,13 +298,10 @@ async def _call_gemini(p: AIProviderConfig, system_prompt: str, user_text: str, 
 
 
 async def _call_openai_compat(p: AIProviderConfig, system_prompt: str, user_text: str, timeout: float = 45.0) -> str:
-    base = (p.base_url or "").rstrip("/")
-    if not base:
-        raise RuntimeError(f"URL manquante pour {p.name}.")
+    base = _validate_public_https_url(p.base_url or "", p.name)
     url = base if base.endswith("/chat/completions") else f"{base}/chat/completions"
     headers = {"Authorization": f"Bearer {p.api_key}", "Content-Type": "application/json"}
     if p.preset == "openrouter":
-        headers["HTTP-Referer"] = "http://127.0.0.1:8765"
         headers["X-Title"] = "DocTranslateFR"
     payload = {
         "model": p.model,
@@ -331,13 +316,13 @@ async def _call_openai_compat(p: AIProviderConfig, system_prompt: str, user_text
         if _is_rate_limit_response(resp.status_code, resp.text):
             raise RateLimitError(f"Limite atteinte sur {p.name} (HTTP {resp.status_code})")
         if resp.status_code >= 400:
-            raise RuntimeError(f"{p.name} HTTP {resp.status_code} : {resp.text[:180]}")
+            raise RuntimeError(f"{p.name} HTTP {resp.status_code} : {_redact_secret(resp.text[:180], p.api_key)}")
         data = resp.json()
         return data["choices"][0]["message"]["content"].strip()
 
 
 async def _call_anthropic(p: AIProviderConfig, system_prompt: str, user_text: str, timeout: float = 45.0) -> str:
-    base = (p.base_url or "https://api.anthropic.com/v1").rstrip("/")
+    base = _validate_public_https_url(p.base_url or "https://api.anthropic.com/v1", p.name)
     url = f"{base}/messages"
     headers = {
         "x-api-key": p.api_key,
@@ -356,7 +341,7 @@ async def _call_anthropic(p: AIProviderConfig, system_prompt: str, user_text: st
         if _is_rate_limit_response(resp.status_code, resp.text):
             raise RateLimitError(f"Limite atteinte sur {p.name} (HTTP {resp.status_code})")
         if resp.status_code >= 400:
-            raise RuntimeError(f"{p.name} HTTP {resp.status_code} : {resp.text[:180]}")
+            raise RuntimeError(f"{p.name} HTTP {resp.status_code} : {_redact_secret(resp.text[:180], p.api_key)}")
         data = resp.json()
         content = data.get("content") or []
         return "".join(c.get("text", "") for c in content if c.get("type") == "text").strip()
@@ -381,13 +366,16 @@ async def _call_deepl_batch(p: AIProviderConfig, texts: List[str], source_lang: 
         if resp.status_code == 456:
             raise RateLimitError("Quota mensuel DeepL dépassé (HTTP 456).")
         if resp.status_code >= 400:
-            raise RuntimeError(f"DeepL HTTP {resp.status_code} : {resp.text[:180]}")
+            raise RuntimeError(f"DeepL HTTP {resp.status_code} : {_redact_secret(resp.text[:180], p.api_key)}")
         data = resp.json()
         return [t["text"] for t in data.get("translations", [])]
 
 
 async def test_provider(p: AIProviderConfig) -> Dict[str, Any]:
-    """Quick live ping translating 'Hello world' -> French."""
+    """Quick stateless live ping translating 'Hello world' -> French."""
+    p = normalize_provider_config(p)
+    if not p.api_key:
+        return {"ok": False, "error": "Clé API vide."}
     t0 = time.monotonic()
     try:
         if p.preset == "deepl":
@@ -402,7 +390,7 @@ async def test_provider(p: AIProviderConfig) -> Dict[str, Any]:
         ms = int((time.monotonic() - t0) * 1000)
         return {"ok": True, "sample": out, "latency_ms": ms}
     except Exception as exc:
-        return {"ok": False, "error": str(exc)}
+        return {"ok": False, "error": _redact_secret(str(exc), p.api_key)}
 
 
 def _sanitize_html_fragment(fragment: str) -> str:
@@ -417,22 +405,25 @@ async def translate_batch_with_failover(
     source_lang: str,
     source_lang_label: str,
     tone_instr: str,
+    providers: Optional[List[AIProviderConfig]] = None,
+    cooldowns: Optional[Dict[str, float]] = None,
     on_switch: Optional[Callable[[str, str, str], None]] = None,
 ) -> Tuple[Dict[str, Tuple[str, str]], str]:
-    """Translate a batch of items using configured AI providers with AUTOMATIC failover on rate limit/quota.
+    """Translate a batch of items using request-supplied AI providers (stateless, never saved on server).
 
     Returns (mapping id -> (plain, html), provider_name_used).
     Raises RateLimitError if ALL cloud providers are unavailable/exhausted.
     """
-    cfg = load_ai_config()
     now = time.time()
-    candidates = [p for p in cfg.providers if p.enabled and p.api_key.strip()]
+    cool = cooldowns if cooldowns is not None else {}
+    raw_list_cfg = [normalize_provider_config(p) for p in (providers or [])]
+    candidates = [p for p in raw_list_cfg if p.enabled and p.api_key]
     if not candidates:
-        raise RateLimitError("Aucune clé API IA configurée. Ajoutez au moins une clé (Gemini, Groq, DeepL, OpenRouter…) dans les paramètres.")
+        raise RateLimitError("Aucune clé API IA configurée. Ajoutez au moins une clé (Gemini, Groq, DeepL, OpenRouter…) dans votre navigateur.")
 
     # Order: non-cooldown providers first (respecting user priority order), then cooled-down ones as last resort
-    ready = [p for p in candidates if p.cooldown_until <= now]
-    cooling = [p for p in candidates if p.cooldown_until > now]
+    ready = [p for p in candidates if cool.get(p.id, 0.0) <= now]
+    cooling = [p for p in candidates if cool.get(p.id, 0.0) > now]
     ordered = ready + cooling
 
     sys_prompt = _build_batch_system_prompt(source_lang_label, tone_instr)
@@ -456,7 +447,7 @@ async def translate_batch_with_failover(
                         out_map[bid] = (plain, safe_h)
                     else:
                         out_map[bid] = (tr_raw, html_lib.escape(tr_raw, quote=False).replace("\n", "<br>"))
-                p.last_error = None
+                cool.pop(p.id, None)
                 return out_map, p.name
 
             # LLM batch JSON path (Gemini / Groq / Mistral / OpenRouter / OpenAI / Anthropic / Custom)
@@ -489,22 +480,17 @@ async def translate_batch_with_failover(
             if not out_map:
                 raise RuntimeError(f"{p.name} : aucune traduction exploitable dans la réponse.")
 
-            # Clear cooldown on success
-            p.cooldown_until = 0.0
-            p.last_error = None
+            cool.pop(p.id, None)
             return out_map, p.name
 
         except RateLimitError as exc:
-            last_err = str(exc)
+            last_err = _redact_secret(str(exc), p.api_key)
             prev_failed_name = p.name
-            p.cooldown_until = time.time() + 60.0
-            p.last_error = last_err
-            # Save cooldown state for persisted providers
+            cool[p.id] = time.time() + 60.0
             continue
         except Exception as exc:
-            last_err = str(exc)
+            last_err = _redact_secret(str(exc), p.api_key)
             prev_failed_name = p.name
-            p.last_error = last_err
             continue
 
     raise RateLimitError(f"Toutes les IA cloud sont indisponibles ou à leur limite ({last_err}).")
