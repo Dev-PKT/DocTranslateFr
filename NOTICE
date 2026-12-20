@@ -1,0 +1,43 @@
+DocTranslate FR
+Copyright (C) 2026 Dev-PKT
+
+DocTranslate FR is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published
+by the Free Software Foundation, version 3 of the License.
+
+DocTranslate FR is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with DocTranslate FR. If not, see <https://www.gnu.org/licenses/>.
+
+------------------------------------------------------------------------
+
+Third-party components
+
+DocTranslate FR uses third-party libraries and, in the desktop version,
+preinstalled translation models. Each remains subject to its own license;
+this notice is a summary and does not replace those licenses.
+
+Libraries (see requirements.txt):
+- FastAPI — MIT
+- Uvicorn — BSD-3-Clause
+- python-multipart — Apache-2.0
+- PyMuPDF / MuPDF — AGPL-3.0 or Artifex commercial license
+- python-docx — MIT
+- Pillow — MIT-CMU (HPND)
+- httpx — BSD-3-Clause
+- Pydantic — MIT
+- CTranslate2 — MIT
+- SentencePiece — Apache-2.0
+- langdetect — Apache-2.0
+
+Translation models bundled with the desktop version remain subject to the
+licenses of their respective publishers. Check each model's license before
+redistributing a modified or repackaged version.
+
+AI services accessed through your own API key, LM Studio or Ollama are
+governed by the terms of their respective providers and are not part of
+this project.

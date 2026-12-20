@@ -85,4 +85,8 @@ N'hésitez pas à le tester et à me fournir des retours : bugs, idées, documen
 
 ## Licence
 
-<!-- TODO : indiquer la licence du projet, par exemple MIT -->
+Ce projet est distribué sous licence **GNU Affero General Public License v3.0 (AGPL-3.0)** : voir le fichier [LICENSE](LICENSE).
+
+Vous pouvez l'utiliser, le modifier et le redistribuer librement, y compris commercialement, à condition que toute version modifiée distribuée ou proposée en ligne comme service reste open source sous la même licence, avec son code source accessible.
+
+Les bibliothèques et modèles tiers utilisés restent soumis à leurs licences respectives : voir le fichier [NOTICE](NOTICE).
