@@ -5,7 +5,7 @@
 DocTranslate FR est une application de traduction automatique qui préserve la structure originale de vos documents : titres, paragraphes, tableaux, zones de texte et visuels restent à leur place, seul le texte est traduit. Les logos sont détectés et conservés intacts.
 
 🌐 **Version web :** https://doctranslatefr.onrender.com/
-💻 **Version desktop Windows :** disponible dans les [Releases GitHub](../../releases)
+💻 **Version desktop Windows :** https://doctranslatefr.onrender.com/ ou disponible dans les [Releases GitHub](../../releases)
 
 ![Comparaison côte à côte d'un document original et de sa traduction](assets/comparaison-cote-a-cote.png)
 
@@ -63,13 +63,12 @@ DocTranslate FR est une application de traduction automatique qui préserve la s
 1. Ouvrez https://doctranslatefr.onrender.com/
 2. Renseignez votre clé API, ou connectez votre instance locale LM Studio / Ollama.
 3. Importez votre document PDF ou Word.
-4. Choisissez la langue de destination et lancez la traduction.
-5. Vérifiez le résultat en comparaison côte à côte, ajustez les blocs si besoin, puis exportez votre document traduit.
+4. Vérifiez le résultat en comparaison côte à côte, ajustez les blocs si besoin, puis exportez votre document traduit.
 
 ### Version desktop (Windows)
-1. Téléchargez l'installeur depuis les [Releases GitHub](../../releases).
+1. Téléchargez l'installeur depuis le site ou les [Releases GitHub](../../releases).
 2. Installez l'application.
-3. Importez votre document, choisissez le moteur (préinstallé, clé API, LM Studio ou Ollama), la langue de destination, et lancez la traduction.
+3. Importez votre document, choisissez le moteur (préinstallé, clé API, LM Studio ou Ollama), et lancez la traduction.
 4. Éditez les blocs si nécessaire, puis exportez.
 
 ---
