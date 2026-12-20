@@ -1,11 +1,12 @@
 @echo off
 chcp 65001 >nul
-title DocTranslateFR - Compilation .exe Windows
+title DocTranslateFR - Compilation .exe Windows (Standalone)
 cd /d "%~dp0"
 
 echo.
 echo  =============================================
 echo   DocTranslateFR Desktop - Creation du .exe
+echo   (Fenetre standalone native via WebView2)
 echo  =============================================
 echo.
 
@@ -14,15 +15,16 @@ if not exist ".venv\Scripts\python.exe" (
     python -m venv .venv
 )
 
-echo [2/3] Installation des dependances et de PyInstaller...
+echo [2/3] Installation des dependances (pywebview + PyInstaller)...
 ".venv\Scripts\python.exe" -m pip install --upgrade pip
 ".venv\Scripts\python.exe" -m pip install -r requirements-desktop.txt
 
-echo [3/3] Compilation de DocTranslateFR.exe...
+echo [3/3] Compilation de DocTranslateFR.exe (mode standalone sans console)...
 ".venv\Scripts\pyinstaller.exe" ^
   --noconfirm ^
   --clean ^
   --onedir ^
+  --windowed ^
   --name "DocTranslateFR" ^
   --add-data "static;static" ^
   --add-data "backend;backend" ^
@@ -31,6 +33,9 @@ echo [3/3] Compilation de DocTranslateFR.exe...
   --collect-all "sentencepiece" ^
   --collect-all "langdetect" ^
   --collect-all "docx" ^
+  --collect-all "webview" ^
+  --collect-all "pythonnet" ^
+  --collect-all "clr_loader" ^
   --hidden-import "uvicorn.logging" ^
   --hidden-import "uvicorn.protocols.http.auto" ^
   --hidden-import "uvicorn.protocols.websockets.auto" ^
@@ -39,7 +44,7 @@ echo [3/3] Compilation de DocTranslateFR.exe...
 
 echo.
 echo  =============================================
-echo   TERMINE ! Executable genere dans :
+echo   TERMINE ! Executable standalone genere dans :
 echo   dist\DocTranslateFR\DocTranslateFR.exe
 echo.
 echo   Les modeles hors-ligne seront sauvegardes
