@@ -21,3 +21,7 @@ Version **allégée pour l'hébergement cloud gratuit** (Render.com / Hugging Fa
 > Pour la version **Windows `.exe`** avec tous les moteurs hors-ligne intégrés (Argos, NLLB-200, OPUS-MT Big) et sans landing page, consultez la branche **`desktop`**.
 
 Consultez [DEPLOY.md](DEPLOY.md) pour déployer sur Render ou Hugging Face Spaces.
+
+## Signature de code & Licence
+- **Licence** : **AGPL-3.0** — voir [LICENSE](LICENSE) et [NOTICE](NOTICE).
+- Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
