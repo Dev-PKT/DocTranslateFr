@@ -110,15 +110,11 @@ class ProjectModel(BaseModel):
 
 
 class TranslationSettings(BaseModel):
-    provider: Literal["cloud", "native", "lmstudio", "ollama", "custom", "argos"] = "native"
-    quality_tier: Literal["fast", "balanced", "quality"] = "quality"
-    base_url: str = "http://127.0.0.1:1234/v1"
-    model: str = ""
+    provider: Literal["cloud"] = "cloud"
     source_lang: str = "auto"
     tone: Literal["faithful", "professional", "concise"] = "faithful"
     preserve_inline_styles: bool = True
     auto_fit: bool = True
-
 
 class AddAIProviderRequest(BaseModel):
     preset: str = "custom"

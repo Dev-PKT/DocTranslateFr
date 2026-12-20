@@ -3,7 +3,7 @@
 const PT_TO_PX = 96 / 72; // 1.3333 px per PDF point at 100% zoom
 
 const DEFAULT_SETTINGS = {
-  provider: "native",
+  provider: "cloud",
   quality_tier: "fast",
   base_url: "http://127.0.0.1:1234/v1",
   model: "",
@@ -211,7 +211,7 @@ function updateEngineUI(info, silent) {
       online = false;
       activeLabel = "IA Cloud (ajouter une clé)";
     }
-  } else if (prov === "native" && info.native?.available) {
+  } else if (info.mode === "web") { state.settings.provider = "cloud"; online = (info.cloud?.count || 0) > 0; activeLabel = online ? `IA · ${info.cloud.primary}` : "IA Cloud (ajouter une clé)"; } else if (prov === "native" && info.native?.available) {
     const tier = state.settings.quality_tier || "fast";
     const tiers = info.native.tiers || {};
     if (tier === "quality") {
@@ -1901,6 +1901,7 @@ function wireEvents() {
 
   // Settings Modal
   const openSettings = async () => {
+    if (state.engines?.mode === "web") state.settings.provider = "cloud";
     $("setProvider").value = state.settings.provider;
     $("setBaseUrl").value = state.settings.base_url;
     $("setModel").value = state.settings.model;
@@ -2084,6 +2085,14 @@ function wireEvents() {
 }
 
 function toggleSettingsFields() {
+  if (state.engines?.mode === "web") {
+    $("cloudAiGroup").hidden = false;
+    $("nativeTierGroup").hidden = true;
+    $("nativePacksGroup").hidden = true;
+    $("urlGroup").hidden = true;
+    $("modelGroup").hidden = true;
+    return;
+  }
   const prov = $("setProvider").value;
   const isCloud = prov === "cloud";
   const isNative = prov === "native";

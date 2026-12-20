@@ -34,7 +34,7 @@ class AIProviderConfig(BaseModel):
 
 class AIConfig(BaseModel):
     providers: List[AIProviderConfig] = Field(default_factory=list)
-    fallback_to_native: bool = True
+    fallback_to_native: bool = False
     batch_size: int = 22
 
 
