@@ -81,6 +81,7 @@ html, body {
   font-weight: 800;
   letter-spacing: 0.03em;
 }
+.brand-logo { width: 26px; height: 26px; border-radius: 6px; display: block; flex-shrink: 0; }
 .brand-name strong { color: #60a5fa; }
 .doc-title {
   max-width: 210px;

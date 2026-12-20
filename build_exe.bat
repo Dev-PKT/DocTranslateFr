@@ -19,7 +19,8 @@ echo [2/3] Installation des dependances (pywebview + PyInstaller)...
 ".venv\Scripts\python.exe" -m pip install --upgrade pip
 ".venv\Scripts\python.exe" -m pip install -r requirements-desktop.txt
 
-taskkill /F /IM DocTranslateFR.exe >nul 2>&1
+taskkill /F /IM DocTranslateFR.exe >nul 2>&1
+
 echo [3/3] Compilation de DocTranslateFR.exe (mode standalone sans console)...
 ".venv\Scripts\pyinstaller.exe" ^
   --noconfirm ^
@@ -27,6 +28,7 @@ echo [3/3] Compilation de DocTranslateFR.exe (mode standalone sans console)...
   --onedir ^
   --windowed ^
   --name "DocTranslateFR" ^
+  --icon "static\logo.ico" ^
   --add-data "static;static" ^
   --add-data "backend;backend" ^
   --collect-all "pymupdf" ^

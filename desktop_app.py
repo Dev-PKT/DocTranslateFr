@@ -74,7 +74,9 @@ def main() -> None:
             background_color="#0f1117",
         )
         # Blocks until the user closes the standalone window
-        webview.start(gui="edgechromium", private_mode=False)
+        from backend.paths import STATIC_DIR
+        icon_path = STATIC_DIR / "logo.ico"
+        webview.start(gui="edgechromium", private_mode=False, icon=str(icon_path) if icon_path.exists() else None)
     finally:
         server.should_exit = True
         stop_llm_server()
