@@ -19,3 +19,8 @@ Double-cliquez sur **`build_exe.bat`** :
 1. Installe les dépendances + PyInstaller dans `.venv`.
 2. Génère **`dist\DocTranslateFR\DocTranslateFR.exe`**.
 3. Copiez éventuellement votre dossier `data\models\` dans `dist\DocTranslateFR\data\models\` pour embarquer vos modèles hors-ligne déjà téléchargés !
+
+## Créer l'installateur Windows (`Setup.exe`)
+1. Lancez **`build_exe.bat`** pour générer `dist\DocTranslateFR\DocTranslateFR.exe`.
+2. Lancez **`build_installer.bat`** → génère **`release\DocTranslateFR_Setup_1.0.0.exe`** (assistant en français, icône B2, raccourci Bureau & Menu Démarrer, installation sans droits admin dans `%LOCALAPPDATA%\Programs\DocTranslateFR`, **aucune donnée personnelle ni clé API incluse**).
+   - Astuce : lancez `build_installer.bat offline` pour inclure les modèles hors-ligne `en_fr` et `opus_big_en_fr` directement dans le `Setup.exe`.

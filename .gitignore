@@ -12,3 +12,4 @@ tests/samples/
 build/
 dist/
 *.spec
+release/
