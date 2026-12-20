@@ -84,6 +84,8 @@ body {
   font-weight: 800;
   color: #fff;
 }
+.brand-logo { width: 28px; height: 28px; border-radius: 7px; display: block; flex-shrink: 0; }
+.brand.small .brand-logo { width: 22px; height: 22px; border-radius: 5px; }
 .brand-name strong { color: #60a5fa; }
 .nav-links {
   display: flex;
